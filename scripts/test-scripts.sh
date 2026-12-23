@@ -58,6 +58,15 @@ rm "$D/.gitignore"
 mkdir -p "$D/web/modules/custom/node_modules/x"
 cp "$D/web/modules/custom/demo/demo.module" "$D/web/modules/custom/node_modules/x/x.module"
 git -C "$D" add web/modules/custom/clean
+# A tracked file named like an option is passed as a file, not as an option.
+mkdir -p "$D/web/modules/custom/odd"
+cp "$D/web/modules/custom/demo/demo.module" "$D/web/modules/custom/odd/real.module"
+touch -- "$D/--exclude=*.module"
+git -C "$D" add -- web/modules/custom/odd "--exclude=*.module"
+cp "$D/web/modules/custom/demo/demo.module" "$D/--include=x.module"
+git -C "$D" add -- "--include=x.module"
+expect 1 "a file named like an option does not change the scan" scan "$D" --strict . 
+rm -f -- "$D/--exclude=*.module" "$D/--include=x.module"; git -C "$D" rm -q --cached -- "--exclude=*.module" "--include=x.module"
 expect 0 "an untracked .module file is not scanned in a checkout" scan "$D" --strict web/modules/custom/clean web/modules/custom/node_modules
 
 # --- vendor.sh

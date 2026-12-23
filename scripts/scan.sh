@@ -98,14 +98,13 @@ DRUPAL_PHP=()
 LIST="$(mktemp)"; KEPT="$(mktemp)"
 trap 'rm -f "$JSON" "$LIST" "$KEPT"' EXIT
 IS_GIT=0; git rev-parse --git-dir >/dev/null 2>&1 && IS_GIT=1
-# In a checkout, the tracked files: the engine scans those only, so a local node_modules/ or
-# an untracked file does not count where a clean CI checkout would not have it. Elsewhere,
-# every file, without node_modules/ and vendor/.
+# In a checkout, the tracked files: the engine itself scans only those, so an untracked file
+# does not count where a clean CI checkout would not have it. Elsewhere (no checkout, or git
+# refuses it) every file: one file too many is the safe error.
 if [ "$IS_GIT" = 1 ]; then
   git ls-files -z -- "${SCAN[@]}" > "$LIST" || die "git ls-files failed"
 else
-  find "${SCAN[@]}" \( -name node_modules -o -name vendor \) -prune -o -type f -print0 > "$LIST" \
-    || die "find failed"
+  find "${SCAN[@]}" -type f -print0 > "$LIST" || die "find failed"
 fi
 python3 -I -c '
 import sys
@@ -140,7 +139,11 @@ if skipped:
           + (" ..." if len(skipped) > 10 else ""), file=sys.stderr)
 ' "$(realpath .semgrepignore)" < "$KEPT" > "$LIST" || die "applying .semgrepignore failed"
 fi
-while IFS= read -r -d '' f; do DRUPAL_PHP+=("$f"); done < "$LIST"
+# `./` in front: a file named like an option (`--exclude=...`) stays a file for the engine.
+while IFS= read -r -d '' f; do
+  case "$f" in /*|./*) ;; *) f="./$f" ;; esac
+  DRUPAL_PHP+=("$f")
+done < "$LIST"
 [ "${#DRUPAL_PHP[@]}" -gt 0 ] && ARGS+=(--scan-unknown-extensions)
 
 ARGS+=(--json-output="$JSON")
