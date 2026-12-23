@@ -69,6 +69,14 @@ class TaintFixture {
     $e = ['#plain_text' => $term];
     // ok: drupal-xss-markup-from-request
     $f = ['#markup' => $this->t('Results for @term', ['@term' => $term])];
+    // ruleid: drupal-xss-markup-from-request, drupal-translation-string-from-request
+    $g = ['#markup' => $this->t($term)];
+    // ruleid: drupal-xss-markup-from-request, drupal-translation-string-from-request
+    $h = ['#markup' => $this->t('<b>' . $term . '</b>')];
+    // ruleid: drupal-translation-string-from-request
+    $i = t($_GET['label']);
+    // ok: drupal-translation-string-from-request
+    $j = $this->t('Page @number', ['@number' => (int) $request->query->get('page')]);
   }
 
   public function files(Request $request) {

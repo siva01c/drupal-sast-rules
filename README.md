@@ -4,7 +4,7 @@ Static-analysis rules for Drupal 10/11 custom code, for [Opengrep](https://githu
 and Semgrep CE (the rule syntax is the same), with ready-to-copy CI jobs for GitHub Actions and
 GitLab CI.
 
-- **26 rules** for custom PHP, `*.routing.yml` and Twig: unsafe queries and output, request
+- **27 rules** for custom PHP, `*.routing.yml` and Twig: unsafe queries and output, request
   input reaching redirects, SQL, file paths and HTTP requests, missing CSRF and access checks on
   routes, disabled protections and information disclosure. Catalog with the reason, triage hints
   and source of each rule: [docs/rules.md](docs/rules.md).
@@ -72,6 +72,9 @@ rules into the project at one exact version:
 scripts/vendor.sh /path/to/project/.sast            # copies rules/*.yml and the scripts
 scripts/vendor.sh --check [--expect-commit SHA] [--against /path/to/drupal-sast-rules] /path/to/project/.sast
 ```
+
+Run the scripts of a copy with `bash .sast/scripts/...`: a checkout that does not track file
+modes (`core.fileMode=false`, common on Windows and WSL) stores them without the executable bit.
 
 `.sast/VERSION` names the commit the copy was taken from and `.sast/MANIFEST.sha256` lists every
 file. `--check` refuses a copy with a changed file, an extra file, a symlink, a different

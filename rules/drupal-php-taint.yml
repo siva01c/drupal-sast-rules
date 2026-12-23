@@ -191,7 +191,11 @@ rules:
       - pattern: htmlspecialchars(...)
       - pattern: (int) $X
       - pattern: intval(...)
-      - pattern: $THIS->t(...)
+      # t() with a literal string: the value only reaches it as a placeholder argument and is
+      # escaped there. t($value) (the value as the text itself) is not a sanitizer: it is
+      # reported by drupal-translation-string-from-request.
+      - pattern: $THIS->t('...', ...)
+      - pattern: $THIS->t("...", ...)
     pattern-sinks:
       - patterns:
           - pattern: "[..., '#markup' => $VALUE, ...]"
@@ -245,3 +249,46 @@ rules:
               - pattern: require $PATH
               - pattern: require_once $PATH
           - focus-metavariable: $PATH
+
+  - id: drupal-translation-string-from-request
+    languages: [php]
+    mode: taint
+    severity: ERROR
+    message: >-
+      A request parameter becomes the text of a t() call. The text is not escaped (only the
+      placeholder values are), so it reaches the page as HTML, and it is looked up in the
+      translation catalogue. Pass a constant string and give the value as a placeholder:
+      `$this->t('Results for @term', ['@term' => $term])`.
+    metadata:
+      category: security
+      asvs: ["V1.1.1", "V1.2.1"]
+      cwe: ["CWE-79: Improper Neutralization of Input During Web Page Generation"]
+      owasp: ["A03:2021 - Injection"]
+      confidence: HIGH
+      triage: >-
+        True positive when the value reaches the text argument. A value that is first cast
+        with (int) or compared against a fixed list is not reported or is a false positive.
+      references:
+        - https://www.drupal.org/docs/7/security/writing-secure-code/handling-text-in-a-secure-fashion
+    pattern-sources:
+      - pattern: $_GET[...]
+      - pattern: $_POST[...]
+      - pattern: $_REQUEST[...]
+      - pattern: $_COOKIE[...]
+      - pattern: $REQUEST->query->get(...)
+      - pattern: $REQUEST->request->get(...)
+      - pattern: $REQUEST->cookies->get(...)
+      - pattern: $REQUEST->headers->get(...)
+      - pattern: $REQUEST->getContent()
+    pattern-sanitizers:
+      - pattern: (int) $X
+      - pattern: intval(...)
+      - pattern: Html::escape(...)
+      - pattern: htmlspecialchars(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $THIS->t($TEXT, ...)
+              - pattern: t($TEXT, ...)
+              - pattern: new TranslatableMarkup($TEXT, ...)
+          - focus-metavariable: $TEXT
