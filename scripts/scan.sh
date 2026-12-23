@@ -93,21 +93,35 @@ for p in "${PATHS[@]}"; do [ -e "$p" ] && SCAN+=("$p"); done
 # explicit targets with --scan-unknown-extensions. An explicit target bypasses .semgrepignore:
 # its patterns are applied here with git (in a git checkout), so an ignored directory stays
 # ignored. Without .semgrepignore every such file is scanned, tests included.
+JSON="$(mktemp)"
 DRUPAL_PHP=()
-while IFS= read -r -d '' f; do DRUPAL_PHP+=("$f"); done < <(
-  find "${SCAN[@]}" -type f \( -name '*.module' -o -name '*.install' -o -name '*.inc' \
-    -o -name '*.theme' -o -name '*.profile' -o -name '*.engine' \) -print0)
-if [ "${#DRUPAL_PHP[@]}" -gt 0 ] && [ -f .semgrepignore ] && git rev-parse --git-dir >/dev/null 2>&1; then
+LIST="$(mktemp)"; KEPT="$(mktemp)"
+trap 'rm -f "$JSON" "$LIST" "$KEPT"' EXIT
+IS_GIT=0; git rev-parse --git-dir >/dev/null 2>&1 && IS_GIT=1
+# In a checkout, the tracked files: the engine scans those only, so a local node_modules/ or
+# an untracked file does not count where a clean CI checkout would not have it. Elsewhere,
+# every file, without node_modules/ and vendor/.
+if [ "$IS_GIT" = 1 ]; then
+  git ls-files -z -- "${SCAN[@]}" > "$LIST" || die "git ls-files failed"
+else
+  find "${SCAN[@]}" \( -name node_modules -o -name vendor \) -prune -o -type f -print0 > "$LIST" \
+    || die "find failed"
+fi
+python3 -I -c '
+import sys
+names = sys.stdin.buffer.read().split(b"\0")
+ext = (b".module", b".install", b".inc", b".theme", b".profile", b".engine")
+sys.stdout.buffer.write(b"".join(n + b"\0" for n in names if n.endswith(ext)))
+' < "$LIST" > "$KEPT" || die "listing the Drupal PHP files failed"
+cp "$KEPT" "$LIST"
+if [ -s "$LIST" ] && [ -f .semgrepignore ] && [ "$IS_GIT" = 1 ]; then
   # Exit 1 of check-ignore means "nothing ignored"; anything above it is an error, and an error
   # must not quietly drop every file from the scan.
-  IGNORED="$(mktemp)"
   rc=0
-  printf '%s\0' "${DRUPAL_PHP[@]}" \
-    | git -c core.excludesFile="$PWD/.semgrepignore" check-ignore --no-index -z -v -n --stdin \
-    > "$IGNORED" || rc=$?
-  [ "$rc" -le 1 ] || { rm -f "$IGNORED"; die "git check-ignore failed (exit $rc)"; }
-  KEEP=()
-  while IFS= read -r -d '' f; do KEEP+=("$f"); done < <(python3 -I -c '
+  git -c core.excludesFile="$PWD/.semgrepignore" check-ignore --no-index -z -v -n --stdin \
+    < "$LIST" > "$KEPT" || rc=$?
+  [ "$rc" -le 1 ] || die "git check-ignore failed (exit $rc)"
+  python3 -I -c '
 import os, sys
 fields = sys.stdin.buffer.read().split(b"\0")
 own = os.fsencode(sys.argv[1])
@@ -124,14 +138,11 @@ for i in range(0, len(fields) - 3, 4):
 if skipped:
     print(f"note: {len(skipped)} Drupal PHP file(s) skipped by .semgrepignore: " + ", ".join(skipped[:10])
           + (" ..." if len(skipped) > 10 else ""), file=sys.stderr)
-' "$(realpath .semgrepignore)" < "$IGNORED")
-  rm -f "$IGNORED"
-  DRUPAL_PHP=(${KEEP[@]+"${KEEP[@]}"})
+' "$(realpath .semgrepignore)" < "$KEPT" > "$LIST" || die "applying .semgrepignore failed"
 fi
+while IFS= read -r -d '' f; do DRUPAL_PHP+=("$f"); done < "$LIST"
 [ "${#DRUPAL_PHP[@]}" -gt 0 ] && ARGS+=(--scan-unknown-extensions)
 
-JSON="$(mktemp)"
-trap 'rm -f "$JSON"' EXIT
 ARGS+=(--json-output="$JSON")
 
 case "$FORMAT" in

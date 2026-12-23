@@ -37,6 +37,7 @@ printf '<?php\nfunction clean_ok() {\n  return 1;\n}\n' > "$D/web/modules/custom
 cp "$D/web/modules/custom/demo/demo.module" "$D/web/modules/custom/demo/tests/fixture.module"
 printf 'tests/\n' > "$D/.semgrepignore"
 git -C "$D" init -q
+git -C "$D" add -A   # in a checkout the engine and scan.sh look at tracked files only
 expect 1 "scan.sh scans a .module file"                   scan "$D" --strict web/modules/custom
 grep -q 'demo.module' "$WORK/out" && echo "ok   the finding names demo.module" \
   || { echo "FAIL the finding does not name demo.module"; fails=$((fails + 1)); }
@@ -49,9 +50,15 @@ expect 1 "a !pattern in .semgrepignore re-includes a file" scan "$D" --strict we
 printf 'tests/\n' > "$D/.semgrepignore"
 mkdir -p "$D/web/modules/custom/other"
 cp "$D/web/modules/custom/demo/demo.module" "$D/web/modules/custom/other/other.module"
+git -C "$D" add web/modules/custom/other
 printf '*.module\n' > "$D/.gitignore"
 expect 1 "a .gitignore rule does not hide a .module file" scan "$D" --strict web/modules/custom/other
 rm "$D/.gitignore"
+# An untracked file is not passed to the engine in a checkout (a clean CI checkout lacks it).
+mkdir -p "$D/web/modules/custom/node_modules/x"
+cp "$D/web/modules/custom/demo/demo.module" "$D/web/modules/custom/node_modules/x/x.module"
+git -C "$D" add web/modules/custom/clean
+expect 0 "an untracked .module file is not scanned in a checkout" scan "$D" --strict web/modules/custom/clean web/modules/custom/node_modules
 
 # --- vendor.sh
 expect 0 "vendor.sh copies into a new directory"          "$HERE/scripts/vendor.sh" "$WORK/app/.sast"
