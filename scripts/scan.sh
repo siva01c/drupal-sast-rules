@@ -12,10 +12,14 @@
 #                               default: error (FAIL_ON)
 #   --rules DIR                 rules directory (default: rules/ next to this script)
 #   --exclude PATTERN           repeatable; passed to the engine
+#   --strict                    also fail (exit 2) when the engine could not fully analyse a file
+#                               (parse errors); without it only fatal engine errors and a scan that
+#                               reached no file at all stop the job, parse problems are printed
 #   PATH...                     what to scan; default: web/modules/custom web/themes/custom
 #                               (Drupal 10 recommended-project layout; DRUPAL_PATHS overrides)
 #
-# Environment: OPENGREP_BIN / SEMGREP_BIN point to the binary (default: on PATH, then ./.bin).
+# Environment: OPENGREP_BIN / SEMGREP_BIN point to the binary (default: on PATH, then the
+# .bin directory of this repository's checkout; CI sets OPENGREP_BIN explicitly).
 # The engine never uploads code; Semgrep is started with --metrics=off, Opengrep has no
 # telemetry option. Exit codes: 0 ok, 1 findings at or above --fail-on, 2 usage or engine error.
 set -euo pipefail
@@ -28,8 +32,9 @@ FAIL_ON="${FAIL_ON:-error}"
 RULES="${RULES:-$HERE/../rules}"
 EXCLUDES=()
 PATHS=()
+STRICT=0
 
-usage() { sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 die() { echo "scan.sh: $*" >&2; exit 2; }
 
 while [ "$#" -gt 0 ]; do
@@ -40,6 +45,7 @@ while [ "$#" -gt 0 ]; do
     --fail-on) FAIL_ON="${2:?}"; shift 2 ;;
     --rules) RULES="${2:?}"; shift 2 ;;
     --exclude) EXCLUDES+=(--exclude "${2:?}"); shift 2 ;;
+    --strict) STRICT=1; shift ;;
     -h|--help) usage ;;
     --*) die "unknown option $1" ;;
     *) PATHS+=("$1"); shift ;;
@@ -54,7 +60,9 @@ fi
 case "$FAIL_ON" in error|warning|info|none) ;; *) die "--fail-on must be error, warning, info or none" ;; esac
 
 case "$ENGINE" in
-  opengrep) BIN="${OPENGREP_BIN:-$(command -v opengrep || true)}"; [ -x "${BIN:-}" ] || BIN="./.bin/opengrep" ;;
+  # Never a path relative to the current directory: that would run whatever a scanned
+  # project (a pull request) puts there. PATH, an explicit OPENGREP_BIN, or .bin next to this checkout.
+  opengrep) BIN="${OPENGREP_BIN:-$(command -v opengrep || true)}"; [ -x "${BIN:-}" ] || BIN="$HERE/../.bin/opengrep" ;;
   semgrep)  BIN="${SEMGREP_BIN:-$(command -v semgrep || true)}" ;;
   *) die "--engine must be opengrep or semgrep" ;;
 esac
@@ -86,9 +94,25 @@ esac
 [ -s "$JSON" ] || die "$ENGINE wrote no result"
 [ "$FORMAT" = json ] && cp "$JSON" "$OUTPUT"
 
-python3 - "$JSON" "$FAIL_ON" <<'PY'
+python3 -I - "$JSON" "$FAIL_ON" "$STRICT" <<'PY'
 import collections, json, sys
 data = json.load(open(sys.argv[1]))
+strict = sys.argv[3] == "1"
+errors = data.get("errors", [])
+fatal = [e for e in errors if e.get("level") == "error"]
+partial = [e for e in errors if e.get("level") != "error"]
+scanned = data.get("paths", {}).get("scanned", [])
+if not scanned:
+    print("scan.sh: the engine reached no file; check the paths and .semgrepignore", file=sys.stderr)
+    sys.exit(2)
+for e in fatal:
+    print(f"scan.sh: engine error: {e.get('type', '?')} {e.get('path', '')}", file=sys.stderr)
+if partial:
+    print(f"warning: {len(partial)} file(s) not fully analysed (parse problems)", file=sys.stderr)
+    for e in partial[:10]:
+        print(f"  {e.get('path', '?')}: {e.get('type', '?')}", file=sys.stderr)
+if fatal or (strict and partial):
+    sys.exit(2)
 rank = {"INFO": 1, "WARNING": 2, "ERROR": 3}
 limit = {"error": 3, "warning": 2, "info": 1, "none": 99}[sys.argv[2]]
 count = collections.Counter(r["extra"]["severity"] for r in data["results"])

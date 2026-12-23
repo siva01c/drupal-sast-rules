@@ -21,6 +21,7 @@ permissions:
 env:
   RULES_REPO: siva01c/drupal-sast-rules
   RULES_REF: main            # replace with a commit SHA
+  OPENGREP_BIN: ${{ github.workspace }}/.bin/opengrep   # where install-opengrep.sh puts it
   ENGINE: opengrep           # or semgrep (then use a runner with `pipx install semgrep==1.182.1`)
   # What to scan: custom code only, no core, contrib or vendor.
   SCAN_PATHS: web/modules/custom web/themes/custom
@@ -34,6 +35,8 @@ jobs:
       security-events: write   # only for the SARIF upload below
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Fetch the rules
         uses: actions/checkout@v4
@@ -42,6 +45,7 @@ jobs:
           ref: ${{ env.RULES_REF }}
           path: .sast
           token: ${{ secrets.DRUPAL_SAST_RULES_TOKEN }}
+          persist-credentials: false   # the token is not kept in .sast/.git for later steps
 
       - name: Install Opengrep (pinned checksum)
         run: .sast/scripts/install-opengrep.sh .bin

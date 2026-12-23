@@ -163,6 +163,56 @@ rules:
               ...
             ...
 
+  - id: drupal-route-cookie-auth-state-changing-without-csrf
+    languages: [yaml]
+    severity: WARNING
+    message: >-
+      Route $ROUTE accepts a state-changing method, lists the `cookie` authentication provider
+      and has no CSRF requirement. Cookie authentication is exactly the case CSRF protection
+      exists for: add `_csrf_token: 'TRUE'` or `_csrf_request_header_token: 'TRUE'`.
+    metadata:
+      category: security
+      asvs: ["V3.5.1"]
+      cwe: ["CWE-352: Cross-Site Request Forgery (CSRF)"]
+      owasp: ["A01:2021 - Broken Access Control"]
+      confidence: HIGH
+      triage: >-
+        True positive. The companion rule drupal-route-state-changing-without-csrf skips routes
+        that declare `options: _auth`, because key or token authentication is not CSRF-prone;
+        this one catches the routes among them that also accept the session cookie.
+      references:
+        - https://www.drupal.org/node/2133117
+    patterns:
+      - pattern: |
+          $ROUTE:
+            ...
+            methods: [..., $METHOD, ...]
+            ...
+            options:
+              ...
+              _auth: [..., cookie, ...]
+              ...
+            ...
+      - metavariable-regex:
+          metavariable: $METHOD
+          regex: '^(POST|PUT|PATCH|DELETE)$'
+      - pattern-not-inside: |
+          $ROUTE:
+            ...
+            requirements:
+              ...
+              _csrf_token: $VALUE
+              ...
+            ...
+      - pattern-not-inside: |
+          $ROUTE:
+            ...
+            requirements:
+              ...
+              _csrf_request_header_token: $VALUE
+              ...
+            ...
+
   - id: drupal-route-public-access-on-admin-path
     languages: [yaml]
     severity: ERROR

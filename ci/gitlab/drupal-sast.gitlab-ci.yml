@@ -16,22 +16,24 @@ drupal-sast:
     RULES_REPO_URL: "github.com/siva01c/drupal-sast-rules.git"
     RULES_REF: "main"          # replace with a commit SHA
     ENGINE: "opengrep"
+    OPENGREP_BIN: "$CI_PROJECT_DIR/.bin/opengrep"   # where install-opengrep.sh puts it
     # What to scan: custom code only, no core, contrib or vendor.
     SCAN_PATHS: "web/modules/custom web/themes/custom"
     GIT_DEPTH: "1"
   before_script:
     - apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates curl git python3 >/dev/null
-    - git init -q .sast && cd .sast
-    - git remote add origin "https://x-access-token:${DRUPAL_SAST_RULES_TOKEN}@${RULES_REPO_URL}"
-    - git fetch -q --depth 1 origin "$RULES_REF" && git checkout -q FETCH_HEAD
-    - cd "$CI_PROJECT_DIR"
+    # The token goes into one request header, not into .git/config, and is dropped right after
+    # the fetch, before anything from the merge request is processed.
+    - git init -q .sast
+    - AUTH="$(printf 'x-access-token:%s' "$DRUPAL_SAST_RULES_TOKEN" | base64 -w0)"
+    - git -C .sast -c http.extraHeader="Authorization: Basic $AUTH" fetch -q --depth 1 "https://${RULES_REPO_URL}" "$RULES_REF"
+    - unset DRUPAL_SAST_RULES_TOKEN AUTH
+    - git -C .sast checkout -q FETCH_HEAD && rm -rf .sast/.git
     - .sast/scripts/install-opengrep.sh .bin
   script:
     # Fails the job on a finding of severity ERROR; warnings are reported only.
     - .sast/scripts/scan.sh --engine "$ENGINE" --format gitlab-sast --output gl-sast-report.json
         --fail-on error $SCAN_PATHS
-  after_script:
-    - rm -rf .sast/.git
   artifacts:
     when: always
     paths:

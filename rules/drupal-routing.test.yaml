@@ -141,3 +141,39 @@ fixture.public_read:
     _controller: '\Drupal\fixture\Controller\AboutController::build'
   requirements:
     _access: 'TRUE'
+
+# ruleid: drupal-route-cookie-auth-state-changing-without-csrf
+fixture.post_cookie_auth:
+  path: '/api/fixture/cookie'
+  defaults:
+    _controller: '\Drupal\fixture\Controller\CookieController::save'
+  requirements:
+    _permission: 'access content'
+  options:
+    _auth: ['cookie']
+  methods: [POST]
+
+# ruleid: drupal-route-cookie-auth-state-changing-without-csrf
+fixture.post_mixed_auth:
+  path: '/api/fixture/mixed'
+  defaults:
+    _controller: '\Drupal\fixture\Controller\MixedController::save'
+  requirements:
+    _permission: 'access content'
+  options:
+    _auth:
+      - key_auth
+      - cookie
+  methods: [PATCH]
+
+# ok: drupal-route-cookie-auth-state-changing-without-csrf
+fixture.post_mixed_auth_csrf:
+  path: '/api/fixture/mixed-safe'
+  defaults:
+    _controller: '\Drupal\fixture\Controller\MixedController::saveSafe'
+  requirements:
+    _permission: 'access content'
+    _csrf_request_header_token: 'TRUE'
+  options:
+    _auth: ['key_auth', 'cookie']
+  methods: [POST]
