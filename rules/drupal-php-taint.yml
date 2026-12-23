@@ -15,6 +15,9 @@ rules:
   - id: drupal-open-redirect-from-request
     languages: [php]
     mode: taint
+    options:
+      # $map[$tainted_key] reads a value from the map, not the key: do not carry taint through an index.
+      taint_assume_safe_indexes: true
     severity: ERROR
     message: >-
       A request parameter becomes the target of a TrustedRedirectResponse, which allows
@@ -51,6 +54,9 @@ rules:
   - id: drupal-sqli-from-request
     languages: [php]
     mode: taint
+    options:
+      # $map[$tainted_key] reads a value from the map, not the key: do not carry taint through an index.
+      taint_assume_safe_indexes: true
     severity: ERROR
     message: >-
       A request parameter reaches raw SQL (query(), where(), addExpression()). Use
@@ -95,6 +101,9 @@ rules:
   - id: drupal-ssrf-from-request
     languages: [php]
     mode: taint
+    options:
+      # $map[$tainted_key] reads a value from the map, not the key: do not carry taint through an index.
+      taint_assume_safe_indexes: true
     severity: ERROR
     message: >-
       A request parameter becomes the URL of a server-side request. An attacker can make
@@ -157,6 +166,9 @@ rules:
   - id: drupal-xss-markup-from-request
     languages: [php]
     mode: taint
+    options:
+      # $map[$tainted_key] reads a value from the map, not the key: do not carry taint through an index.
+      taint_assume_safe_indexes: true
     severity: ERROR
     message: >-
       A request parameter is placed in `#markup`, which is printed as HTML. Use
@@ -204,6 +216,9 @@ rules:
   - id: drupal-path-traversal-from-request
     languages: [php]
     mode: taint
+    options:
+      # $map[$tainted_key] reads a value from the map, not the key: do not carry taint through an index.
+      taint_assume_safe_indexes: true
     severity: ERROR
     message: >-
       A request parameter becomes a file path. `../` in it reaches files outside the intended
@@ -253,6 +268,9 @@ rules:
   - id: drupal-translation-string-from-request
     languages: [php]
     mode: taint
+    options:
+      # $map[$tainted_key] reads a value from the map, not the key: do not carry taint through an index.
+      taint_assume_safe_indexes: true
     severity: ERROR
     message: >-
       A request parameter becomes the text of a t() call. The text is not escaped (only the

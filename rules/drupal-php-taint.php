@@ -77,6 +77,10 @@ class TaintFixture {
     $i = t($_GET['label']);
     // ok: drupal-translation-string-from-request
     $j = $this->t('Page @number', ['@number' => (int) $request->query->get('page')]);
+    $options = ['in_stock' => 'In stock', 'sold_out' => 'Sold out'];
+    $key = $request->query->get('availability');
+    // ok: drupal-translation-string-from-request
+    $k = isset($options[$key]) ? $this->t($options[$key]) : $key;
   }
 
   public function files(Request $request) {
