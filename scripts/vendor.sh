@@ -41,7 +41,10 @@ if [ "${1:-}" = "--check" ]; then
   # The manifest covers every file; an extra rule file would be scanned without being listed.
   extra="$(cd "$DEST" && find . -type f ! -name MANIFEST.sha256 | sed 's#^\./##' | sort | comm -13 <(sed 's/^[0-9a-f]*  //' MANIFEST.sha256 | sort) -)"
   [ -z "$extra" ] || fail "files not in the manifest: $extra"
-  (cd "$DEST" && sha256sum --quiet --strict -c MANIFEST.sha256) || fail "$DEST differs from its manifest"
+  # Portable between GNU coreutils and BusyBox (the Semgrep image): no --strict or --quiet, the
+  # line format is checked here instead.
+  ! grep -qvE '^[0-9a-f]{64}  [^ ]' "$DEST/MANIFEST.sha256" || fail "$DEST/MANIFEST.sha256 has a malformed line"
+  (cd "$DEST" && sha256sum -c MANIFEST.sha256 >/dev/null 2>&1) || fail "$DEST differs from its manifest"
   COMMIT="$(sed -n 's/^commit: //p' "$DEST/VERSION")"
   [ -n "$COMMIT" ] || fail "$DEST/VERSION names no commit"
   # VERSION is a label written by whoever made the copy; it proves nothing by itself.

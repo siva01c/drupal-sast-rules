@@ -88,6 +88,32 @@ SCAN=()
 for p in "${PATHS[@]}"; do [ -e "$p" ] && SCAN+=("$p"); done
 [ "${#SCAN[@]}" -gt 0 ] || die "none of the paths exist: ${PATHS[*]}"
 
+# Drupal keeps PHP in .module, .install, .inc, .theme, .profile and .engine files. The engine
+# knows a language only by extension and skips them without a word, so they are passed as
+# explicit targets with --scan-unknown-extensions. An explicit target bypasses .semgrepignore:
+# its patterns are applied here with git (in a git checkout), so an ignored directory stays
+# ignored. Without .semgrepignore every such file is scanned, tests included.
+DRUPAL_PHP=()
+while IFS= read -r -d '' f; do DRUPAL_PHP+=("$f"); done < <(
+  find "${SCAN[@]}" -type f \( -name '*.module' -o -name '*.install' -o -name '*.inc' \
+    -o -name '*.theme' -o -name '*.profile' -o -name '*.engine' \) -print0)
+if [ "${#DRUPAL_PHP[@]}" -gt 0 ] && [ -f .semgrepignore ] && git rev-parse --git-dir >/dev/null 2>&1; then
+  KEEP=()
+  while IFS= read -r -d '' f; do KEEP+=("$f"); done < <(
+    printf '%s\0' "${DRUPAL_PHP[@]}" \
+      | git -c core.excludesFile="$PWD/.semgrepignore" check-ignore --no-index -z -v -n --stdin \
+      | python3 -I -c '
+import sys
+fields = sys.stdin.buffer.read().split(b"\0")
+# Records of four fields: source, line, pattern, path; an empty pattern is not ignored.
+for i in range(0, len(fields) - 3, 4):
+    if not fields[i + 2]:
+        sys.stdout.buffer.write(fields[i + 3] + b"\0")
+')
+  DRUPAL_PHP=(${KEEP[@]+"${KEEP[@]}"})
+fi
+[ "${#DRUPAL_PHP[@]}" -gt 0 ] && ARGS+=(--scan-unknown-extensions)
+
 JSON="$(mktemp)"
 trap 'rm -f "$JSON"' EXIT
 ARGS+=(--json-output="$JSON")
@@ -102,7 +128,8 @@ case "$FORMAT" in
 esac
 
 # The engine exits non-zero on its own findings only with --error; the gate below decides.
-"$BIN" "${ARGS[@]}" ${EXCLUDES[@]+"${EXCLUDES[@]}"} "${SCAN[@]}" >&2 || die "$ENGINE failed"
+"$BIN" "${ARGS[@]}" ${EXCLUDES[@]+"${EXCLUDES[@]}"} "${SCAN[@]}" ${DRUPAL_PHP[@]+"${DRUPAL_PHP[@]}"} >&2 \
+  || die "$ENGINE failed"
 [ -s "$JSON" ] || die "$ENGINE wrote no result"
 [ "$FORMAT" = json ] && cp "$JSON" "$OUTPUT"
 

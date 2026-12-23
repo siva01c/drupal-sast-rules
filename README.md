@@ -162,6 +162,10 @@ Things that cost time here:
 - `metavariable-regex` is anchored at the start of the text: use `(?s).*\$.*` to find a
   variable anywhere in an expression.
 - Do not name a fixture directory `tests/`: it is ignored by default.
+- The engine knows a language only by file extension. Drupal's PHP in `.module`, `.install`,
+  `.inc`, `.theme`, `.profile` and `.engine` files would be skipped without a word, so
+  `scan.sh` passes those files explicitly (with `--scan-unknown-extensions`) and applies
+  `.semgrepignore` to them itself. Call the engine directly and they are not scanned.
 - Taint rules follow data inside one function. A value read in a controller and passed to a
   service is not followed into the service.
 - A static call written with the fully-qualified class name

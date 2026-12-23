@@ -29,6 +29,21 @@ expect 0 "scan.sh honours nosemgrep by default"           scan "$WORK/clean" --s
 expect 1 "scan.sh --disable-nosem reports it"             scan "$WORK/clean" --strict --disable-nosem web/modules/custom
 expect 2 "scan.sh stops when no path exists"              scan "$WORK/clean" web/nothing
 
+# --- scan.sh: Drupal PHP files (.module, .install, ...) are scanned, an ignored one is not
+D="$WORK/drupal"
+mkdir -p "$D/web/modules/custom/demo/tests" "$D/web/modules/custom/clean"
+printf '<?php\nfunction demo_run($code) {\n  eval($code);\n}\n' > "$D/web/modules/custom/demo/demo.module"
+printf '<?php\nfunction clean_ok() {\n  return 1;\n}\n' > "$D/web/modules/custom/clean/clean.module"
+cp "$D/web/modules/custom/demo/demo.module" "$D/web/modules/custom/demo/tests/fixture.module"
+printf 'tests/\n' > "$D/.semgrepignore"
+git -C "$D" init -q
+expect 1 "scan.sh scans a .module file"                   scan "$D" --strict web/modules/custom
+grep -q 'demo.module' "$WORK/out" && echo "ok   the finding names demo.module" \
+  || { echo "FAIL the finding does not name demo.module"; fails=$((fails + 1)); }
+! grep -q 'fixture.module' "$WORK/out" && echo "ok   .semgrepignore still applies to .module files" \
+  || { echo "FAIL tests/fixture.module was scanned despite .semgrepignore"; fails=$((fails + 1)); }
+expect 0 "a clean .module file passes"                    scan "$D" --strict web/modules/custom/clean
+
 # --- vendor.sh
 expect 0 "vendor.sh copies into a new directory"          "$HERE/scripts/vendor.sh" "$WORK/app/.sast"
 expect 0 "vendor.sh --check accepts the copy"             "$HERE/scripts/vendor.sh" --check "$WORK/app/.sast"
