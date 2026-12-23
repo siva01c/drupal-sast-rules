@@ -59,6 +59,21 @@ class SqlController extends ControllerBase {
     return $this->connection->queryRange("SELECT nid FROM {node_field_data} WHERE title = '" . $title . "'", 0, 10);
   }
 
+  public function withoutVariable() {
+    // ruleid: drupal-sqli-concatenated-query, drupal-static-call-in-di-class
+    return $this->connection->query("SELECT nid FROM {node_field_data} WHERE title = '" . \Drupal::request()->query->get('title') . "'");
+  }
+
+  public function functionCall() {
+    // ruleid: drupal-sqli-concatenated-query
+    return db_query('SELECT nid FROM {node_field_data} WHERE title = ' . filter_input(INPUT_GET, 'title'));
+  }
+
+  public function sqlFunctionInLiteral() {
+    // ok: drupal-sqli-concatenated-query
+    return $this->connection->query('SELECT COUNT(nid) FROM {' . self::TABLE . '} WHERE status = 1');
+  }
+
   public function placeholder(string $title) {
     // ok: drupal-sqli-concatenated-query
     return $this->connection->query('SELECT nid FROM {node_field_data} WHERE title = :title', [':title' => $title]);

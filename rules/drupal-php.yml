@@ -38,11 +38,16 @@ rules:
           - metavariable-pattern:
               metavariable: $QUERY
               pattern: $LEFT . $RIGHT
-          # A variable somewhere in the string: concatenating only literals and class
-          # constants (a table name from `Foo::TABLE`) is not reported.
-          - metavariable-regex:
+          # A variable or a call somewhere in the string: concatenating only literals and
+          # class constants (a table name from `Foo::TABLE`) is not reported. The call
+          # patterns catch input read without a variable (`\Drupal::request()->query->get()`).
+          - metavariable-pattern:
               metavariable: $QUERY
-              regex: '(?s).*\$[A-Za-z_{].*'
+              patterns:
+                - pattern-either:
+                    - pattern-regex: '\$[A-Za-z_{]'
+                    - pattern: $FUNC(...)
+                    - pattern: $CLASS::$METHOD(...)
       - patterns:
           - pattern-either:
               - pattern: db_query($QUERY, ...)
