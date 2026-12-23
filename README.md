@@ -9,7 +9,7 @@ GitLab CI.
   routes, disabled protections and information disclosure. Catalog with the reason, triage hints
   and source of each rule: [docs/rules.md](docs/rules.md).
 - **Tested.** Every rule has fixtures with lines it must report (`ruleid:`) and lines it must
-  not (`ok:`); `scripts/test-rules.sh` runs them.
+  not (`ok:`); `scripts/test-rules.sh` runs them, and CI runs them on both engines.
 - **One scan command** for both engines and both CI systems: `scripts/scan.sh`.
 - **Pinned.** The Opengrep binary is checked against a SHA-256 stored in the script before it
   runs; the Semgrep image is pinned by version.
@@ -49,7 +49,7 @@ docker run --rm -v "$PWD:/work" -v /path/to/drupal-sast-rules:/rules:ro -w /work
 | GitHub Actions | [ci/github/drupal-sast.yml](ci/github/drupal-sast.yml) | checks out the rules at a pinned ref, installs Opengrep, scans, uploads the SARIF report as an artifact and to code scanning |
 | GitLab CI | [ci/gitlab/drupal-sast.gitlab-ci.yml](ci/gitlab/drupal-sast.gitlab-ci.yml) | fetches the rules at a pinned ref, installs Opengrep, scans, publishes the GitLab SAST report |
 
-Both fail the pipeline on an `ERROR` finding and, with `--strict`, when the engine could not fully analyse a file (a parse error or a timeout). On a real project the first run usually names a few files that never parse (some Drupal config YAML): put them in `.semgrepignore`. `scan.sh` run by hand does not fail on parse problems unless you pass `--strict`; it prints them. While this repository is private the job
+Both fail the pipeline on an `ERROR` finding and, with `--strict`, when the engine could not fully analyse a file (a parse error or a timeout). They pass `--disable-nosem`, so a `nosemgrep` comment in the scanned code does not silence a finding (see [Limits](#limits) for what a pull request can still do). On a real project the first run usually names a few files that never parse (some Drupal config YAML): put them in `.semgrepignore`. `scan.sh` run by hand does not fail on parse problems unless you pass `--strict`; it prints them. While this repository is private the job
 needs a read token for it (`DRUPAL_SAST_RULES_TOKEN`; the files say how to create it). Pin
 `RULES_REF` to a commit SHA: a rule update then reaches a project only when someone changes
 that line.
@@ -75,6 +75,10 @@ scripts/vendor.sh --check [--expect-commit SHA] [--against /path/to/drupal-sast-
 
 Run the scripts of a copy with `bash .sast/scripts/...`: a checkout that does not track file
 modes (`core.fileMode=false`, common on Windows and WSL) stores them without the executable bit.
+
+The first command replaces the target directory, so it accepts only a directory that does not
+exist, is empty, or holds an earlier copy; it copies tracked files only and refuses to run
+while `rules/` or `scripts/` have uncommitted or untracked files.
 
 `.sast/VERSION` names the commit the copy was taken from and `.sast/MANIFEST.sha256` lists every
 file. `--check` refuses a copy with a changed file, an extra file, a symlink, a different
@@ -103,9 +107,9 @@ listed entry no longer needs to be there.
 
 | File | Language | Rules |
 | --- | --- | --- |
-| `rules/drupal-php.yml` | PHP | SQL built by concatenation, `#markup` and `Markup::create()` with variables, superglobals, static `\Drupal::` calls in DI classes, debug output |
-| `rules/drupal-php-hardening.yml` | PHP | `accessCheck(FALSE)`, `unserialize()` without `allowed_classes`, exception messages in responses, `t()` with built strings, disabled TLS verification, shell commands and `eval()` with variables, `inline_template` from a variable, HTTP requests to variable URLs (audit) |
-| `rules/drupal-php-taint.yml` | PHP, taint | request input to `TrustedRedirectResponse`, raw SQL, HTTP request URLs, `#markup`, file paths |
+| `rules/drupal-php.yml` | PHP | SQL built by concatenation, `#markup` and `Markup::create()` with variables, superglobals (`$_SERVER` included), static `\Drupal::` calls in DI classes, debug output |
+| `rules/drupal-php-hardening.yml` | PHP | `accessCheck(FALSE)`, `unserialize()` without `allowed_classes`, exception messages in responses and messenger output, `t()` with built strings, disabled TLS verification, shell commands and `eval()` with variables, `inline_template` from a variable, HTTP requests to variable URLs (audit) |
+| `rules/drupal-php-taint.yml` | PHP, taint | request input to `TrustedRedirectResponse`, raw SQL, HTTP request URLs, `#markup` / `#prefix` / `#suffix` / `#children`, the text of `t()`, file paths |
 | `rules/drupal-routing.yml` | `*.routing.yml` | route without an access requirement, POST/PUT/PATCH/DELETE without CSRF requirement, `_access: 'TRUE'` on `/admin` paths and on state-changing methods |
 | `rules/drupal-twig.yml` | Twig | the `raw` filter |
 
@@ -117,7 +121,8 @@ rule lists its references.
 
 ## What to expect on a real project
 
-The rules were run on a Drupal 10 project: 374 files in its custom modules (HEAD, tests
+These numbers were measured with the first version of the rules (the rules have changed since;
+measure again on your own project). The rules were run on a Drupal 10 project: 374 files in its custom modules (HEAD, tests
 included). Result: 84 findings, none of them ERROR (63 warnings, 21 info), after class-constant
 table names were excluded from the concatenation rule. Opengrep and Semgrep reported exactly the
 same 84 findings. The scan took 2 s with Opengrep and 7 s with Semgrep (single measurement).
@@ -144,8 +149,11 @@ what these rules are for and where they are noisy:
    those that must not. PHP fixtures live in `rules/<file>.php`, routing fixtures in
    `rules/drupal-routing.test.yaml`. Twig cannot use annotations; lines of `fixtures/twig/*.twig`
    that end with `{# BAD #}` must be reported (checked by `scripts/check-twig-fixture.py`).
-3. `scripts/test-rules.sh` (local `semgrep` or the pinned Docker image). Then regenerate the
-   catalog: `python3 scripts/gen-rules-doc.py > docs/rules.md`.
+3. `scripts/test-rules.sh` (local `semgrep` or the pinned Docker image), and the same fixtures
+   on Opengrep: `.bin/opengrep test rules/`. Then regenerate the catalog:
+   `python3 scripts/gen-rules-doc.py > docs/rules.md`.
+4. After a change to `scripts/scan.sh` or `scripts/vendor.sh`: `scripts/test-scripts.sh`
+   (commit first; `vendor.sh` refuses an uncommitted tree).
 
 Things that cost time here:
 
@@ -156,10 +164,24 @@ Things that cost time here:
 - Do not name a fixture directory `tests/`: it is ignored by default.
 - Taint rules follow data inside one function. A value read in a controller and passed to a
   service is not followed into the service.
+- A static call written with the fully-qualified class name
+  (`\Drupal\Component\Utility\Html::escape()`) is not matched by a pattern with the short name
+  (`Html::escape(...)`): list both.
+- A `try` with a `finally` block is not matched by a `try { ... } catch (...) { ... }` pattern.
 
 ## Limits
 
 - The Twig rule is a regular expression, not a parser.
+- The taint rules know request input by how it is read (`$request->query->get()`,
+  `$request->get()`, `$_GET`, client-controlled entries of `$_SERVER`, ...). A controller argument
+  filled from a route parameter (`/item/{slug}`) is input too, but nothing in the code marks
+  it; the pattern rules (concatenated SQL, `#markup` with a variable) still see it.
+- The CSRF rule looks at routes that list `methods:`. A route without that key accepts every
+  method and is not reported; neither is a state change behind a GET link.
+- The gate trusts two things in the scanned project. `.semgrepignore` decides which files are
+  scanned, and a pull request can extend it. A `nosemgrep` comment silences one line unless the
+  scan runs with `--disable-nosem` (the CI examples do). Put `.semgrepignore`, the CI file and a
+  vendored `.sast/` under a code owner.
 - Rules look at one project's custom code. They do not know your access model: expect to add
   `pattern-not-inside` entries or a `.semgrepignore` for what you have reviewed.
 - Static analysis finds patterns. Logic errors (a check that exists but tests the wrong thing)
