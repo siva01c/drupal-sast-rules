@@ -1,0 +1,264 @@
+# Pattern rules for Drupal 10/11 custom PHP that are not taint flows: unsafe calls,
+# disabled protections and information disclosure. Taint rules (request input reaching a
+# sink) are in drupal-php-taint.yml.
+#
+# Every rule has `metadata.triage`: what to check before calling a finding a true positive.
+# `metadata.confidence` is how likely a finding is real without that check.
+#
+# Tests: rules/drupal-php-hardening.php holds `ruleid:` / `ok:` fixtures.
+#   semgrep --test rules/
+
+rules:
+  - id: drupal-entity-query-access-check-disabled
+    languages: [php]
+    severity: WARNING
+    message: >-
+      `accessCheck(FALSE)` makes this entity query ignore entity access: unpublished
+      content and content the current user may not view is returned. Use
+      `accessCheck(TRUE)` for anything shown to a user, and keep FALSE for system tasks
+      (migrations, cron, batch) with a comment saying so.
+    metadata:
+      category: security
+      asvs: ["V8.2.1"]
+      cwe: ["CWE-285: Improper Authorization"]
+      owasp: ["A01:2021 - Broken Access Control"]
+      confidence: MEDIUM
+      triage: >-
+        True positive when the result reaches a response, a render array or an API for a
+        user who is not a trusted administrator. False positive in a migration, a cron or
+        queue worker, a drush command, or a test.
+      references:
+        - https://www.drupal.org/node/3201242
+    # FALSE is matched by regex: a literal FALSE in a PHP pattern does not parse.
+    patterns:
+      - pattern: $QUERY->accessCheck($ARG)
+      - metavariable-regex:
+          metavariable: $ARG
+          regex: '(?i)^false$'
+
+  - id: drupal-unserialize-without-allowed-classes
+    languages: [php]
+    severity: ERROR
+    message: >-
+      unserialize() without `allowed_classes` instantiates any class named in the data
+      (PHP object injection). Pass `['allowed_classes' => FALSE]` (or a list of classes),
+      or use JSON or Drupal's Json::decode() for data that crosses a trust boundary.
+    metadata:
+      category: security
+      asvs: ["V1.5.1"]
+      cwe: ["CWE-502: Deserialization of Untrusted Data"]
+      owasp: ["A08:2021 - Software and Data Integrity Failures"]
+      confidence: MEDIUM
+      triage: >-
+        True positive when the string can be changed by a user, comes from a request, a
+        cookie, an uploaded file, a remote service, or a field a user can edit. False
+        positive when it is data this site wrote itself into a store users cannot reach
+        (a cache or key-value entry), but `allowed_classes` is cheap and should be added anyway.
+      references:
+        - https://www.php.net/manual/en/function.unserialize.php
+    patterns:
+      - pattern: unserialize(...)
+      # An `allowed_classes` option set to false (any case) or to a list of classes.
+      - pattern-not-regex: '(?is)allowed_classes[^,\]]*=>\s*(false|\[)'
+
+  - id: drupal-exception-message-in-response
+    languages: [php]
+    severity: WARNING
+    message: >-
+      The exception message is returned to the client. It can hold SQL, file paths, service
+      names or credentials. Log the exception with the logger and return a generic message.
+    metadata:
+      category: security
+      asvs: ["V16.5.1"]
+      cwe: ["CWE-209: Generation of Error Message Containing Sensitive Information"]
+      owasp: ["A05:2021 - Security Misconfiguration"]
+      confidence: MEDIUM
+      triage: >-
+        True positive when the response goes to an anonymous or low-privilege user. False
+        positive when the exception is a validation error the code created itself with a
+        message meant for the user (an exception class of your own, or an
+        InvalidArgumentException with a fixed text).
+      references:
+        - https://www.drupal.org/docs/develop/security/information-disclosure-in-error-messages-not-a-weakness-path-disclosure-sql
+    patterns:
+      - pattern-inside: |
+          try { ... } catch ($TYPE $E) { ... }
+      - pattern-either:
+          - pattern: new JsonResponse(<... $E->getMessage() ...>, ...)
+          - pattern: new CacheableJsonResponse(<... $E->getMessage() ...>, ...)
+          - pattern: new Response(<... $E->getMessage() ...>, ...)
+
+  - id: drupal-translation-string-built-at-runtime
+    languages: [php]
+    severity: WARNING
+    message: >-
+      The string passed to t() is built with concatenation or interpolation. The text cannot
+      be extracted for translation, and a variable in it is not escaped for the output
+      context. Use a constant string with `@`, `%` or `:` placeholders in the second argument.
+    metadata:
+      category: security
+      asvs: ["V1.2.1"]
+      cwe: ["CWE-79: Improper Neutralization of Input During Web Page Generation"]
+      owasp: ["A03:2021 - Injection"]
+      confidence: MEDIUM
+      triage: >-
+        True positive when a part can come from a user or a field. False positive when every
+        part is a class constant or a number (still against the coding standard).
+      references:
+        - https://www.drupal.org/docs/7/security/writing-secure-code/handling-text-in-a-secure-fashion
+    patterns:
+      - pattern-either:
+          - pattern: $THIS->t($A . $B, ...)
+          - pattern: t($A . $B, ...)
+          - pattern: new TranslatableMarkup($A . $B, ...)
+          - patterns:
+              - pattern-either:
+                  - pattern: $THIS->t($TEXT, ...)
+                  - pattern: t($TEXT, ...)
+                  - pattern: new TranslatableMarkup($TEXT, ...)
+              - metavariable-regex:
+                  metavariable: $TEXT
+                  regex: '(?s)^"[^"]*\$[A-Za-z_{]'
+
+  - id: drupal-tls-verification-disabled
+    languages: [php]
+    severity: WARNING
+    message: >-
+      TLS certificate verification is turned off for an outgoing request. Anyone on the
+      network path can read and change it. Remove the option, or point `verify` to the CA
+      bundle that is actually needed.
+    metadata:
+      category: security
+      asvs: ["V12.3.2"]
+      cwe: ["CWE-295: Improper Certificate Validation"]
+      owasp: ["A02:2021 - Cryptographic Failures"]
+      confidence: HIGH
+      triage: >-
+        True positive in any code that runs outside a developer's machine. False positive in
+        a test or in a script that only talks to a local service.
+      references:
+        - https://docs.guzzlephp.org/en/stable/request-options.html#verify
+    # FALSE is matched by regex: a literal FALSE in a PHP pattern does not parse.
+    patterns:
+      - pattern-either:
+          - pattern: "[..., 'verify' => $OFF, ...]"
+          - pattern: $OPTIONS['verify'] = $OFF
+          - pattern: curl_setopt($CH, CURLOPT_SSL_VERIFYPEER, $OFF)
+          - pattern: curl_setopt($CH, CURLOPT_SSL_VERIFYHOST, $OFF)
+      - metavariable-regex:
+          metavariable: $OFF
+          regex: '(?i)^(false|0)$'
+
+  - id: drupal-shell-command-with-variable
+    languages: [php]
+    severity: ERROR
+    message: >-
+      A shell command is built from a variable. Pass arguments as an array to
+      `Symfony\Component\Process\Process` instead of one command string, or escape every
+      part with escapeshellarg().
+    metadata:
+      category: security
+      asvs: ["V1.2.5"]
+      cwe: ["CWE-78: Improper Neutralization of Special Elements used in an OS Command"]
+      owasp: ["A03:2021 - Injection"]
+      confidence: MEDIUM
+      triage: >-
+        True positive when any variable part can come from a request, a field or config
+        users edit. False positive when every part is escaped with escapeshellarg() or comes
+        from a constant. A command that is only a constant string is not reported.
+      references:
+        - https://symfony.com/doc/current/components/process.html
+    patterns:
+      - pattern-either:
+          - pattern: exec($CMD, ...)
+          - pattern: shell_exec($CMD)
+          - pattern: system($CMD, ...)
+          - pattern: passthru($CMD, ...)
+          - pattern: popen($CMD, ...)
+          - pattern: proc_open($CMD, ...)
+          - pattern: Process::fromShellCommandline($CMD, ...)
+      - metavariable-regex:
+          metavariable: $CMD
+          regex: '(?s).*\$.*'
+
+  - id: drupal-eval
+    languages: [php]
+    severity: ERROR
+    message: >-
+      eval() runs a string as PHP. Replace it with a plugin, a callback or configuration; in
+      Drupal there is almost no case where it is needed.
+    metadata:
+      category: security
+      asvs: ["V1.2.4"]
+      cwe: ["CWE-95: Improper Neutralization of Directives in Dynamically Evaluated Code"]
+      owasp: ["A03:2021 - Injection"]
+      confidence: HIGH
+      triage: >-
+        True positive outside of tests. A string that is a constant is still bad practice.
+      references:
+        - https://www.php.net/manual/en/function.eval.php
+    pattern: eval(...)
+
+  - id: drupal-inline-template-from-variable
+    languages: [php]
+    severity: ERROR
+    message: >-
+      An `inline_template` render element takes its Twig source from a variable. Twig code
+      built from data (a field, a request, config) is server-side template injection. Keep
+      the template in a constant and pass the data in `#context`.
+    metadata:
+      category: security
+      asvs: ["V1.3.7"]
+      cwe: ["CWE-1336: Improper Neutralization of Special Elements Used in a Template Engine"]
+      owasp: ["A03:2021 - Injection"]
+      confidence: MEDIUM
+      triage: >-
+        True positive when any part of the variable can be influenced by a user. False positive
+        when the variable is a constant defined in the class or a string from the module's
+        own code.
+      references:
+        - https://www.drupal.org/docs/theming-drupal/twig-in-drupal/inline-templates
+    patterns:
+      - pattern-either:
+          - pattern: "[..., '#type' => 'inline_template', ..., '#template' => $TEMPLATE, ...]"
+          - pattern: "[..., '#template' => $TEMPLATE, ..., '#type' => 'inline_template', ...]"
+      - metavariable-regex:
+          metavariable: $TEMPLATE
+          regex: '(?s).*\$.*'
+
+  - id: drupal-http-client-url-not-constant
+    languages: [php]
+    severity: INFO
+    message: >-
+      An HTTP request goes to a URL held in a variable. If the value comes from a request,
+      a field or config that users can edit, check it first (scheme, host, no internal or
+      loopback addresses, no redirects to them) to prevent server-side request forgery.
+    metadata:
+      category: security
+      asvs: ["V1.3.6"]
+      cwe: ["CWE-918: Server-Side Request Forgery (SSRF)"]
+      owasp: ["A10:2021 - Server-Side Request Forgery"]
+      confidence: LOW
+      triage: >-
+        An audit rule: it lists every request with a variable URL, so expect many findings.
+        Add a `pattern-not-inside` for the project's own URL guard (a service that validates
+        the URL before the request) in a project copy of this rule; findings that remain are
+        the requests nobody validates.
+      references:
+        - https://owasp.org/www-community/attacks/Server-Side_Request_Forgery
+    patterns:
+      - pattern-either:
+          - patterns:
+              - pattern-either:
+                  - pattern: $CLIENT->request($METHOD, $URL, ...)
+                  - pattern: $CLIENT->get($URL, ...)
+                  - pattern: $CLIENT->post($URL, ...)
+              - metavariable-regex:
+                  metavariable: $CLIENT
+                  regex: '(?is).*(http_?client|guzzle|\$client$|->client$).*'
+          - pattern: \Drupal::httpClient()->request($METHOD, $URL, ...)
+          - pattern: \Drupal::httpClient()->get($URL, ...)
+          - pattern: \Drupal::httpClient()->post($URL, ...)
+      - metavariable-regex:
+          metavariable: $URL
+          regex: '^\$'

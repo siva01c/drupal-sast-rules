@@ -1,0 +1,143 @@
+# Test fixture for rules/drupal-routing.yml, written as a *.routing.yml file.
+# Run with `semgrep --test rules/`: `ruleid:` marks a route the rule must
+# report, `ok:` a route it must not report.
+
+# ruleid: drupal-route-without-access-check
+fixture.no_requirements:
+  path: '/fixture/open'
+  defaults:
+    _controller: '\Drupal\fixture\Controller\OpenController::build'
+    _title: 'Open'
+
+# ruleid: drupal-route-without-access-check
+fixture.csrf_only:
+  path: '/fixture/toggle'
+  defaults:
+    _controller: '\Drupal\fixture\Controller\ToggleController::toggle'
+  requirements:
+    _csrf_token: 'TRUE'
+    _format: 'json'
+
+# ok: drupal-route-without-access-check
+fixture.permission:
+  path: '/admin/config/fixture'
+  defaults:
+    _form: '\Drupal\fixture\Form\SettingsForm'
+  requirements:
+    _permission: 'administer site configuration'
+
+# ok: drupal-route-without-access-check
+fixture.custom_access:
+  path: '/fixture/{node}/report'
+  defaults:
+    _controller: '\Drupal\fixture\Controller\ReportController::build'
+  requirements:
+    _custom_access: '\Drupal\fixture\Access\ReportAccess::access'
+    node: '\d+'
+
+# ok: drupal-route-without-access-check
+fixture.entity_access:
+  path: '/fixture/node/{node}'
+  defaults:
+    _entity_view: 'node.full'
+  requirements:
+    _entity_access: 'node.view'
+
+# ok: drupal-route-without-access-check
+fixture.public:
+  path: '/fixture/public'
+  defaults:
+    _controller: '\Drupal\fixture\Controller\PublicController::build'
+  requirements:
+    _access: 'TRUE'
+
+# ok: drupal-route-without-access-check
+fixture.logged_in:
+  path: '/fixture/me'
+  defaults:
+    _controller: '\Drupal\fixture\Controller\MeController::build'
+  requirements:
+    _user_is_logged_in: 'TRUE'
+
+# ruleid: drupal-route-state-changing-without-csrf
+fixture.post_no_csrf:
+  path: '/api/fixture/update'
+  defaults:
+    _controller: '\Drupal\fixture\Controller\UpdateController::update'
+  requirements:
+    _permission: 'access content'
+  methods: [POST]
+
+# ruleid: drupal-route-state-changing-without-csrf
+fixture.delete_no_csrf:
+  path: '/api/fixture/{id}'
+  defaults:
+    _controller: '\Drupal\fixture\Controller\DeleteController::delete'
+  requirements:
+    _permission: 'administer fixture'
+  methods: [GET, DELETE]
+
+# ok: drupal-route-state-changing-without-csrf
+fixture.post_with_csrf_header:
+  path: '/api/fixture/save'
+  defaults:
+    _controller: '\Drupal\fixture\Controller\SaveController::save'
+  requirements:
+    _permission: 'administer fixture'
+    _csrf_request_header_token: 'TRUE'
+  methods: [POST]
+
+# ok: drupal-route-state-changing-without-csrf
+fixture.post_with_csrf_token:
+  path: '/fixture/toggle/{id}'
+  defaults:
+    _controller: '\Drupal\fixture\Controller\ToggleController::toggle'
+  requirements:
+    _permission: 'administer fixture'
+    _csrf_token: 'TRUE'
+  methods: [POST]
+
+# ok: drupal-route-state-changing-without-csrf
+fixture.post_token_auth:
+  path: '/api/fixture/webhook'
+  defaults:
+    _controller: '\Drupal\fixture\Controller\WebhookController::receive'
+  requirements:
+    _permission: 'access content'
+  options:
+    _auth: ['key_auth']
+  methods: [POST]
+
+# ok: drupal-route-state-changing-without-csrf
+fixture.get_only:
+  path: '/api/fixture/list'
+  defaults:
+    _controller: '\Drupal\fixture\Controller\ListController::list'
+  requirements:
+    _permission: 'access content'
+  methods: [GET]
+
+# ruleid: drupal-route-public-access-on-admin-path
+fixture.public_admin:
+  path: '/admin/fixture/report'
+  defaults:
+    _controller: '\Drupal\fixture\Controller\ReportController::build'
+  requirements:
+    _access: 'TRUE'
+
+# ruleid: drupal-route-public-state-changing, drupal-route-state-changing-without-csrf
+fixture.public_post:
+  path: '/api/fixture/import'
+  defaults:
+    _controller: '\Drupal\fixture\Controller\ImportController::import'
+  requirements:
+    _access: 'TRUE'
+  methods: [POST]
+
+# ok: drupal-route-public-access-on-admin-path, drupal-route-public-state-changing
+fixture.public_read:
+  path: '/fixture/about'
+  defaults:
+    _controller: '\Drupal\fixture\Controller\AboutController::build'
+  requirements:
+    _access: 'TRUE'

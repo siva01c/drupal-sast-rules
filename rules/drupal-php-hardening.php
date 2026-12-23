@@ -1,0 +1,151 @@
+<?php
+
+// Fixtures for rules/drupal-php-hardening.yml.
+// `ruleid:` marks the line below that the rule must report, `ok:` a line it must not.
+//   semgrep --test rules/
+// These are deliberately insecure examples (eval, disabled TLS verification, shell calls)
+// used only as test input for the rules; they are never executed or loaded by Drupal.
+
+use Drupal\Core\Cache\CacheableJsonResponse;
+use Symfony\Component\HttpFoundation\JsonResponse;
+use Symfony\Component\HttpFoundation\Response;
+
+class HardeningFixture {
+
+  public function accessCheck() {
+    // ruleid: drupal-entity-query-access-check-disabled
+    $a = $this->storage->getQuery()->accessCheck(FALSE)->execute();
+    // ruleid: drupal-entity-query-access-check-disabled
+    $b = $this->storage->getQuery()->accessCheck(false)->execute();
+    // ok: drupal-entity-query-access-check-disabled
+    $c = $this->storage->getQuery()->accessCheck(TRUE)->execute();
+  }
+
+  public function unserializing($data) {
+    // ruleid: drupal-unserialize-without-allowed-classes
+    $a = unserialize($data);
+    // ruleid: drupal-unserialize-without-allowed-classes
+    $b = unserialize($data, ['allowed_classes' => TRUE]);
+    // ok: drupal-unserialize-without-allowed-classes
+    $c = unserialize($data, ['allowed_classes' => FALSE]);
+    // ok: drupal-unserialize-without-allowed-classes
+    $d = unserialize($data, ['allowed_classes' => [MyValue::class]]);
+    // ok: drupal-unserialize-without-allowed-classes
+    $e = unserialize($data, ['allowed_classes' => false, 'max_depth' => 4]);
+  }
+
+  public function respond() {
+    try {
+      $this->service->run();
+    }
+    catch (\Exception $e) {
+      // ruleid: drupal-exception-message-in-response
+      return new JsonResponse(['error' => $e->getMessage()], 500);
+    }
+    try {
+      $this->service->run();
+    }
+    catch (\Throwable $e) {
+      // ruleid: drupal-exception-message-in-response
+      return new CacheableJsonResponse(['status' => 'failed', 'detail' => ['message' => $e->getMessage()]], 500);
+    }
+    try {
+      $this->service->run();
+    }
+    catch (\Exception $e) {
+      // ruleid: drupal-exception-message-in-response
+      return new Response($e->getMessage(), 500);
+    }
+    try {
+      $this->service->run();
+    }
+    catch (\Exception $e) {
+      $this->logger->error('Run failed: @message', ['@message' => $e->getMessage()]);
+      // ok: drupal-exception-message-in-response
+      return new JsonResponse(['error' => 'The request failed.'], 500);
+    }
+    // ok: drupal-exception-message-in-response
+    return new JsonResponse(['error' => 'Not found.'], 404);
+  }
+
+  public function translate($name, $kind) {
+    // ruleid: drupal-translation-string-built-at-runtime
+    $a = $this->t('Hello ' . $name);
+    // ruleid: drupal-translation-string-built-at-runtime
+    $b = t('Deleted ' . $kind . ' items');
+    // ruleid: drupal-translation-string-built-at-runtime
+    $c = new TranslatableMarkup('Item ' . $name);
+    // ruleid: drupal-translation-string-built-at-runtime
+    $d = $this->t("Hello $name");
+    // ok: drupal-translation-string-built-at-runtime
+    $e = $this->t('Hello @name', ['@name' => $name]);
+    // ok: drupal-translation-string-built-at-runtime
+    $f = t('Static text');
+    // ok: drupal-translation-string-built-at-runtime
+    $g = $this->t('Cost: $5 per item');
+  }
+
+  public function http() {
+    // ruleid: drupal-tls-verification-disabled
+    $a = $this->client->request('GET', 'https://example.com/', ['verify' => FALSE]);
+    // ruleid: drupal-tls-verification-disabled
+    $options['verify'] = false;
+    // ruleid: drupal-tls-verification-disabled
+    curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
+    // ruleid: drupal-tls-verification-disabled
+    curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 0);
+    // ok: drupal-tls-verification-disabled
+    $b = $this->client->request('GET', 'https://example.com/', ['verify' => TRUE]);
+    // ok: drupal-tls-verification-disabled
+    $c = $this->client->request('GET', 'https://example.com/', ['verify' => '/etc/ssl/certs/ca.pem']);
+    // ok: drupal-tls-verification-disabled
+    curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
+  }
+
+  public function shell($file, $dir) {
+    // ruleid: drupal-shell-command-with-variable
+    exec('convert ' . $file . ' out.png');
+    // ruleid: drupal-shell-command-with-variable
+    $out = shell_exec("ls $dir");
+    // ruleid: drupal-shell-command-with-variable
+    system($command);
+    // ruleid: drupal-shell-command-with-variable
+    $p = Process::fromShellCommandline($cmd);
+    // ok: drupal-shell-command-with-variable
+    exec('git rev-parse HEAD');
+    // ok: drupal-shell-command-with-variable
+    $q = new Process(['convert', $file, 'out.png']);
+  }
+
+  public function evaluating($code) {
+    // ruleid: drupal-eval
+    eval($code);
+    // ok: drupal-eval
+    $result = $this->evaluator->run($code);
+  }
+
+  public function render($template, $label) {
+    // ruleid: drupal-inline-template-from-variable
+    $a = ['#type' => 'inline_template', '#template' => $template, '#context' => []];
+    // ruleid: drupal-inline-template-from-variable
+    $b = ['#template' => '<p>' . $label . '</p>', '#type' => 'inline_template'];
+    // ok: drupal-inline-template-from-variable
+    $c = ['#type' => 'inline_template', '#template' => '<p>{{ label }}</p>', '#context' => ['label' => $label]];
+    // ok: drupal-inline-template-from-variable
+    $d = ['#type' => 'markup', '#markup' => 'x'];
+  }
+
+  public function fetch($url, $config) {
+    // ruleid: drupal-http-client-url-not-constant
+    $a = $this->httpClient->request('GET', $url);
+    // ruleid: drupal-http-client-url-not-constant
+    $b = $this->client->get($url, ['timeout' => 5]);
+    // ruleid: drupal-http-client-url-not-constant
+    $c = \Drupal::httpClient()->get($url);
+    // ok: drupal-http-client-url-not-constant
+    $d = $this->httpClient->request('GET', 'https://api.example.com/v1/items');
+    // ok: drupal-http-client-url-not-constant
+    $e = $this->cache->get($key);
+  }
+
+}

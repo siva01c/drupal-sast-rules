@@ -1,0 +1,247 @@
+# Taint rules for Drupal 10/11 custom PHP: request input (query, body, cookies, headers,
+# superglobals) that reaches a dangerous call without being validated or cast. The sources
+# are the same in every rule; they are repeated because YAML anchors do not survive a
+# merge of rule files.
+#
+# Taint tracking follows assignments and function arguments inside one function. It does not
+# follow data across methods or files: input read in a controller and passed to a service is
+# not followed into the service (run with `--enable-interfile` on Opengrep for that, rules
+# need `interfile: true`; not enabled here).
+#
+# Tests: rules/drupal-php-taint.php holds `ruleid:` / `ok:` fixtures.
+#   semgrep --test rules/
+
+rules:
+  - id: drupal-open-redirect-from-request
+    languages: [php]
+    mode: taint
+    severity: ERROR
+    message: >-
+      A request parameter becomes the target of a TrustedRedirectResponse, which allows
+      external hosts: anyone can send a link on your domain that lands on a hostile site.
+      Redirect to a route (`$this->redirect('route.name')`), or check the URL with
+      `UrlHelper::isExternal()` and an allow-list of hosts before using it.
+    metadata:
+      category: security
+      asvs: ["V5.1.5"]
+      cwe: ["CWE-601: URL Redirection to Untrusted Site ('Open Redirect')"]
+      owasp: ["A01:2021 - Broken Access Control"]
+      confidence: MEDIUM
+      triage: >-
+        True positive when the redirect target is not checked against a list of your own
+        hosts or routes. False positive when the value is first validated with an allow-list
+        the rule cannot see (add the check as a sanitizer in a project copy of this rule).
+      references:
+        - https://www.drupal.org/node/2023537
+    pattern-sources:
+      - pattern: $_GET[...]
+      - pattern: $_POST[...]
+      - pattern: $_REQUEST[...]
+      - pattern: $_COOKIE[...]
+      - pattern: $REQUEST->query->get(...)
+      - pattern: $REQUEST->request->get(...)
+      - pattern: $REQUEST->cookies->get(...)
+      - pattern: $REQUEST->headers->get(...)
+      - pattern: $REQUEST->getContent()
+    pattern-sinks:
+      - patterns:
+          - pattern: new TrustedRedirectResponse($URL, ...)
+          - focus-metavariable: $URL
+
+  - id: drupal-sqli-from-request
+    languages: [php]
+    mode: taint
+    severity: ERROR
+    message: >-
+      A request parameter reaches raw SQL (query(), where(), addExpression()). Use
+      placeholders with an arguments array, or the condition() method of the query builder.
+    metadata:
+      category: security
+      asvs: ["V1.1.4"]
+      cwe: ["CWE-89: Improper Neutralization of Special Elements used in an SQL Command"]
+      owasp: ["A03:2021 - Injection"]
+      confidence: HIGH
+      triage: >-
+        True positive when the value is part of the SQL string. False positive when it only
+        appears in the placeholder arguments, which the rule does not report because the
+        sink is the first argument.
+      references:
+        - https://www.drupal.org/docs/drupal-apis/database-api/static-queries
+        - https://api.drupal.org/api/drupal/core%21lib%21Drupal%21Core%21Database%21database.api.php/group/database/main
+    pattern-sources:
+      - pattern: $_GET[...]
+      - pattern: $_POST[...]
+      - pattern: $_REQUEST[...]
+      - pattern: $_COOKIE[...]
+      - pattern: $REQUEST->query->get(...)
+      - pattern: $REQUEST->request->get(...)
+      - pattern: $REQUEST->cookies->get(...)
+      - pattern: $REQUEST->headers->get(...)
+      - pattern: $REQUEST->getContent()
+    pattern-sanitizers:
+      - pattern: (int) $X
+      - pattern: intval(...)
+      - pattern: $DB->escapeField(...)
+      - pattern: $DB->escapeTable(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $DB->query($SQL, ...)
+              - pattern: db_query($SQL, ...)
+              - pattern: $QUERY->where($SQL, ...)
+              - pattern: $QUERY->addExpression($SQL, ...)
+          - focus-metavariable: $SQL
+
+  - id: drupal-ssrf-from-request
+    languages: [php]
+    mode: taint
+    severity: ERROR
+    message: >-
+      A request parameter becomes the URL of a server-side request. An attacker can make
+      the server call internal services, cloud metadata addresses or other sites. Fetch only
+      URLs you build from a fixed host, or check the scheme, host and resolved address
+      against an allow-list first.
+    metadata:
+      category: security
+      asvs: ["V1.3.6"]
+      cwe: ["CWE-918: Server-Side Request Forgery (SSRF)"]
+      owasp: ["A10:2021 - Server-Side Request Forgery"]
+      confidence: MEDIUM
+      triage: >-
+        True positive when the value is used as the whole URL or its host. False positive when
+        it only fills a path or a query value on a fixed host (then the finding is in the
+        sink, not the source: build the URL with a fixed host and encode the value).
+      references:
+        - https://owasp.org/www-community/attacks/Server-Side_Request_Forgery
+    pattern-sources:
+      - pattern: $_GET[...]
+      - pattern: $_POST[...]
+      - pattern: $_REQUEST[...]
+      - pattern: $_COOKIE[...]
+      - pattern: $REQUEST->query->get(...)
+      - pattern: $REQUEST->request->get(...)
+      - pattern: $REQUEST->cookies->get(...)
+      - pattern: $REQUEST->headers->get(...)
+      - pattern: $REQUEST->getContent()
+    # Encoding a value keeps it inside the query or path of a URL with a fixed host.
+    pattern-sanitizers:
+      - pattern: rawurlencode(...)
+      - pattern: urlencode(...)
+      - pattern: http_build_query(...)
+      - pattern: (int) $X
+      - pattern: intval(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - patterns:
+                  - pattern-either:
+                      - pattern: $CLIENT->request($METHOD, $URL, ...)
+                      - pattern: $CLIENT->get($URL, ...)
+                      - pattern: $CLIENT->post($URL, ...)
+                  - metavariable-regex:
+                      metavariable: $CLIENT
+                      regex: '(?is).*(http_?client|guzzle|\$client$|->client$).*'
+              - pattern: \Drupal::httpClient()->request($METHOD, $URL, ...)
+              - pattern: \Drupal::httpClient()->get($URL, ...)
+              - pattern: \Drupal::httpClient()->post($URL, ...)
+              - pattern: curl_setopt($CH, CURLOPT_URL, $URL)
+              # file_get_contents() only when the whole argument is the variable: with a
+              # fixed prefix such as a directory it is a path rule, not a request.
+              - patterns:
+                  - pattern: file_get_contents($URL, ...)
+                  - metavariable-regex:
+                      metavariable: $URL
+                      regex: '^\$[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?$'
+          - focus-metavariable: $URL
+
+  - id: drupal-xss-markup-from-request
+    languages: [php]
+    mode: taint
+    severity: ERROR
+    message: >-
+      A request parameter is placed in `#markup`, which is printed as HTML. Use
+      `#plain_text`, a `t()` string with an `@` placeholder, or filter it with Xss::filter()
+      or Html::escape().
+    metadata:
+      category: security
+      asvs: ["V1.1.1", "V1.2.1"]
+      cwe: ["CWE-79: Improper Neutralization of Input During Web Page Generation"]
+      owasp: ["A03:2021 - Injection"]
+      confidence: HIGH
+      triage: >-
+        True positive when the value reaches the page unfiltered. False positive when the
+        value is validated by a strict check the rule cannot see (an integer cast, an
+        in-array() check against a fixed list).
+      references:
+        - https://www.drupal.org/docs/7/security/writing-secure-code/handling-text-in-a-secure-fashion
+    pattern-sources:
+      - pattern: $_GET[...]
+      - pattern: $_POST[...]
+      - pattern: $_REQUEST[...]
+      - pattern: $_COOKIE[...]
+      - pattern: $REQUEST->query->get(...)
+      - pattern: $REQUEST->request->get(...)
+      - pattern: $REQUEST->cookies->get(...)
+      - pattern: $REQUEST->headers->get(...)
+      - pattern: $REQUEST->getContent()
+    pattern-sanitizers:
+      - pattern: Xss::filter(...)
+      - pattern: Xss::filterAdmin(...)
+      - pattern: Html::escape(...)
+      - pattern: htmlspecialchars(...)
+      - pattern: (int) $X
+      - pattern: intval(...)
+      - pattern: $THIS->t(...)
+    pattern-sinks:
+      - patterns:
+          - pattern: "[..., '#markup' => $VALUE, ...]"
+          - focus-metavariable: $VALUE
+
+  - id: drupal-path-traversal-from-request
+    languages: [php]
+    mode: taint
+    severity: ERROR
+    message: >-
+      A request parameter becomes a file path. `../` in it reaches files outside the intended
+      directory. Reduce the value to a file name with basename(), and check the resolved path
+      is inside the directory with realpath() and a prefix check.
+    metadata:
+      category: security
+      asvs: ["V5.4.1"]
+      cwe: ["CWE-22: Improper Limitation of a Pathname to a Restricted Directory"]
+      owasp: ["A01:2021 - Broken Access Control"]
+      confidence: MEDIUM
+      triage: >-
+        True positive when the value is not reduced with basename() or compared with a
+        fixed list of names. False positive when the value is an id looked up in a map that
+        yields the real path.
+      references:
+        - https://owasp.org/www-community/attacks/Path_Traversal
+    pattern-sources:
+      - pattern: $_GET[...]
+      - pattern: $_POST[...]
+      - pattern: $_REQUEST[...]
+      - pattern: $_COOKIE[...]
+      - pattern: $REQUEST->query->get(...)
+      - pattern: $REQUEST->request->get(...)
+      - pattern: $REQUEST->cookies->get(...)
+      - pattern: $REQUEST->headers->get(...)
+      - pattern: $REQUEST->getContent()
+    pattern-sanitizers:
+      - pattern: basename(...)
+      - pattern: (int) $X
+      - pattern: intval(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: file_get_contents($PATH, ...)
+              - pattern: file_put_contents($PATH, ...)
+              - pattern: readfile($PATH, ...)
+              - pattern: fopen($PATH, ...)
+              - pattern: unlink($PATH)
+              - pattern: copy($PATH, ...)
+              - pattern: include $PATH
+              - pattern: include_once $PATH
+              - pattern: require $PATH
+              - pattern: require_once $PATH
+          - focus-metavariable: $PATH

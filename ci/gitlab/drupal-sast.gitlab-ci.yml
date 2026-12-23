@@ -1,0 +1,44 @@
+# Drupal SAST with Opengrep and the rules of siva01c/drupal-sast-rules.
+# Copy the job into `.gitlab-ci.yml` of the Drupal project (or keep this file and `include:` it).
+#
+# Needs one masked CI/CD variable, DRUPAL_SAST_RULES_TOKEN: a token with read access to the
+# rules repository on GitHub, while that repository is private. Pin RULES_REF to a commit
+# SHA so that a change to the rules never changes a pipeline you did not touch.
+#
+# The GitLab SAST report is shown in the merge request and the vulnerability report on the
+# tiers of GitLab that have those views (check your tier); on the others the report is still
+# kept as a job artifact.
+
+drupal-sast:
+  stage: test
+  image: debian:12-slim
+  variables:
+    RULES_REPO_URL: "github.com/siva01c/drupal-sast-rules.git"
+    RULES_REF: "main"          # replace with a commit SHA
+    ENGINE: "opengrep"
+    # What to scan: custom code only, no core, contrib or vendor.
+    SCAN_PATHS: "web/modules/custom web/themes/custom"
+    GIT_DEPTH: "1"
+  before_script:
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates curl git python3 >/dev/null
+    - git init -q .sast && cd .sast
+    - git remote add origin "https://x-access-token:${DRUPAL_SAST_RULES_TOKEN}@${RULES_REPO_URL}"
+    - git fetch -q --depth 1 origin "$RULES_REF" && git checkout -q FETCH_HEAD
+    - cd "$CI_PROJECT_DIR"
+    - .sast/scripts/install-opengrep.sh .bin
+  script:
+    # Fails the job on a finding of severity ERROR; warnings are reported only.
+    - .sast/scripts/scan.sh --engine "$ENGINE" --format gitlab-sast --output gl-sast-report.json
+        --fail-on error $SCAN_PATHS
+  after_script:
+    - rm -rf .sast/.git
+  artifacts:
+    when: always
+    paths:
+      - gl-sast-report.json
+    reports:
+      sast: gl-sast-report.json
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_PIPELINE_SOURCE == "schedule"

@@ -1,0 +1,22 @@
+# Copy to `.semgrepignore` in the root of the Drupal project (Opengrep and Semgrep read it).
+# Without this file the tools apply a built-in ignore list (it skipped a `tests/` directory
+# when this repository's own Twig fixture was first placed there); with this file the list
+# below is used instead, so keep every entry you want.
+
+# Third-party and generated code
+vendor/
+node_modules/
+web/core/
+web/modules/contrib/
+web/themes/contrib/
+web/libraries/
+web/sites/*/files/
+
+# Test code: real findings in tests are rare, the rules fire on deliberately unsafe fixtures
+tests/
+**/tests/
+**/Tests/
+
+# Built front-end assets
+**/dist/
+**/*.min.js

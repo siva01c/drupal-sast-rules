@@ -1,0 +1,32 @@
+# Rules for Drupal Twig templates (*.html.twig). Twig has no parser in the engine, so these
+# use the `generic` language and regular expressions.
+#
+# Tests: rules/drupal-twig.twig holds `ruleid:` / `ok:` fixtures.
+#   semgrep --test rules/
+
+rules:
+  - id: drupal-twig-raw-filter
+    languages: [generic]
+    severity: WARNING
+    message: >-
+      The `raw` filter switches off Twig's automatic escaping for this value. Print the
+      value without `raw` when it is plain text, or build the markup in PHP and escape the
+      user-controlled parts there (a render array with `#markup` filtered by Xss::filter(),
+      or `|safe_join`). Drupal's `|render` and `|without` filters do not make a value safe.
+    metadata:
+      category: security
+      asvs: ["V1.2.1"]
+      cwe: ["CWE-79: Improper Neutralization of Input During Web Page Generation"]
+      owasp: ["A03:2021 - Injection"]
+      confidence: MEDIUM
+      triage: >-
+        True positive when the value can contain text a user typed (a field, a request
+        value, a comment) and has not been filtered by a text format. False positive when the
+        value is already a trusted render array or markup produced by Drupal itself (a rendered
+        field with a text format, `url`, `path`), which Twig does not escape twice.
+      references:
+        - https://www.drupal.org/docs/theming-drupal/twig-in-drupal/filters-modifying-variables-in-twig-templates
+    paths:
+      include:
+        - "*.twig"
+    pattern-regex: '\|\s*raw\b'

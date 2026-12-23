@@ -1,0 +1,6 @@
+.bin/
+.sast/
+report.*
+gl-sast-report.json
+*.sarif
+.DS_Store

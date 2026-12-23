@@ -1,0 +1,140 @@
+# drupal-sast-rules
+
+Static-analysis rules for Drupal 10/11 custom code, for [Opengrep](https://github.com/opengrep/opengrep)
+and Semgrep CE (the rule syntax is the same), with ready-to-copy CI jobs for GitHub Actions and
+GitLab CI.
+
+- **25 rules** for custom PHP, `*.routing.yml` and Twig: unsafe queries and output, request
+  input reaching redirects, SQL, file paths and HTTP requests, missing CSRF and access checks on
+  routes, disabled protections and information disclosure. Catalog with the reason, triage hints
+  and source of each rule: [docs/rules.md](docs/rules.md).
+- **Tested.** Every rule has fixtures with lines it must report (`ruleid:`) and lines it must
+  not (`ok:`); `scripts/test-rules.sh` runs them.
+- **One scan command** for both engines and both CI systems: `scripts/scan.sh`.
+- **Pinned.** The Opengrep binary is checked against a SHA-256 stored in the script before it
+  runs; the Semgrep image is pinned by version.
+- **Licence:** not decided yet (see [Status](#status)).
+
+## Quick start
+
+```bash
+# 1. The engine: Opengrep (Linux x86_64, checksum pinned in the script) ...
+scripts/install-opengrep.sh .bin
+# ... or Semgrep CE: pipx install semgrep==1.182.1
+
+# 2. Scan the custom code of a Drupal project (run from the project root)
+/path/to/drupal-sast-rules/scripts/scan.sh --engine opengrep web/modules/custom web/themes/custom
+
+# 3. With a report file for CI
+scripts/scan.sh --format sarif       --output report.sarif        web/modules/custom   # GitHub
+scripts/scan.sh --format gitlab-sast --output gl-sast-report.json web/modules/custom   # GitLab
+```
+
+`scripts/scan.sh --help` lists every option. Exit code 0 means no finding at or above
+`--fail-on` (default `error`); 1 means findings; 2 is a usage or engine error. Findings of lower
+severity are printed but do not fail the job, so the gate can be tightened later with
+`--fail-on warning`.
+
+Without Docker or a local engine, the same scan runs in a container:
+
+```bash
+docker run --rm -v "$PWD:/work" -v /path/to/drupal-sast-rules:/rules:ro -w /work \
+  semgrep/semgrep:1.182.1 /rules/scripts/scan.sh --engine semgrep web/modules/custom
+```
+
+## CI/CD
+
+| | File | What it does |
+| --- | --- | --- |
+| GitHub Actions | [ci/github/drupal-sast.yml](ci/github/drupal-sast.yml) | checks out the rules at a pinned ref, installs Opengrep, scans, uploads the SARIF report as an artifact and to code scanning |
+| GitLab CI | [ci/gitlab/drupal-sast.gitlab-ci.yml](ci/gitlab/drupal-sast.gitlab-ci.yml) | fetches the rules at a pinned ref, installs Opengrep, scans, publishes the GitLab SAST report |
+
+Both fail the pipeline on an `ERROR` finding only. While this repository is private the job
+needs a read token for it (`DRUPAL_SAST_RULES_TOKEN`; the files say how to create it). Pin
+`RULES_REF` to a commit SHA: a rule update then reaches a project only when someone changes
+that line.
+
+What the two reports give you depends on the platform: the SARIF upload shows findings in the
+GitHub Security tab and on the pull request (a private repository needs GitHub Code Security
+for this; the artifact works without it); the GitLab SAST report appears in the merge request
+widget on the tiers of GitLab that have it, and is kept as an artifact on the others.
+
+Start with custom code only (`web/modules/custom`, `web/themes/custom`): core, contrib and
+`vendor/` are the Drupal security team's and Composer's business, and scanning them buries the
+signal. Copy [.semgrepignore.example](.semgrepignore.example) to `.semgrepignore` in the project.
+
+## Rules, in short
+
+| File | Language | Rules |
+| --- | --- | --- |
+| `rules/drupal-php.yml` | PHP | SQL built by concatenation, `#markup` and `Markup::create()` with variables, superglobals, static `\Drupal::` calls in DI classes, debug output |
+| `rules/drupal-php-hardening.yml` | PHP | `accessCheck(FALSE)`, `unserialize()` without `allowed_classes`, exception messages in responses, `t()` with built strings, disabled TLS verification, shell commands and `eval()` with variables, `inline_template` from a variable, HTTP requests to variable URLs (audit) |
+| `rules/drupal-php-taint.yml` | PHP, taint | request input to `TrustedRedirectResponse`, raw SQL, HTTP request URLs, `#markup`, file paths |
+| `rules/drupal-routing.yml` | `*.routing.yml` | route without an access requirement, POST/PUT/PATCH/DELETE without CSRF requirement, `_access: 'TRUE'` on `/admin` paths and on state-changing methods |
+| `rules/drupal-twig.yml` | Twig | the `raw` filter |
+
+Where the patterns come from: the Drupal change records and documentation for the routing
+CSRF requirement ([node/2133117](https://www.drupal.org/node/2133117)), `TrustedRedirectResponse`
+([node/2023537](https://www.drupal.org/node/2023537)), the database API and the notes on
+information disclosure in error messages, plus findings from reviewing real Drupal code. Each
+rule lists its references.
+
+## What to expect on a real project
+
+The rules were run on a Drupal 10 project: 374 files in its custom modules (HEAD, tests
+included). Result: 84 findings, none of them ERROR (63 warnings, 21 info), after class-constant
+table names were excluded from the concatenation rule. Opengrep and Semgrep reported exactly the
+same 84 findings. The scan took 2 s with Opengrep and 7 s with Semgrep (single measurement).
+
+The rules found the problems that an earlier audit of the same code had listed:
+the state-changing routes without a CSRF requirement, the exception messages returned in JSON
+responses, and a controller that fetches a URL from configuration without a guard. The rest is
+what these rules are for and where they are noisy:
+
+- `drupal-entity-query-access-check-disabled` (31 of 84): many services legitimately read
+  without access checks. Keep it as a warning and review where the result reaches a user.
+- `drupal-route-state-changing-without-csrf` (15): routes authenticated with a token in a
+  header (a JWT, a key) are not CSRF-prone; declare them with `options: _auth: [...]` if the
+  project uses Drupal's authentication providers, or keep a project copy of the rule that
+  excludes them.
+- `drupal-http-client-url-not-constant` (10, info) is an audit rule: add the project's own URL
+  guard as a `pattern-not-inside` in a project copy to see only unguarded requests.
+
+## Writing and testing rules
+
+1. Put the rule in the file for its language, with `metadata.triage` (what to check before
+   calling it a true positive), `metadata.cwe`, `metadata.owasp` and a reference.
+2. Add fixtures next to it: `ruleid:` before every line that must be reported, `ok:` before
+   those that must not. PHP fixtures live in `rules/<file>.php`, routing fixtures in
+   `rules/drupal-routing.test.yaml`. Twig cannot use annotations; lines of `fixtures/twig/*.twig`
+   that end with `{# BAD #}` must be reported (checked by `scripts/check-twig-fixture.py`).
+3. `scripts/test-rules.sh` (local `semgrep` or the pinned Docker image). Then regenerate the
+   catalog: `python3 scripts/gen-rules-doc.py > docs/rules.md`.
+
+Things that cost time here:
+
+- A `FALSE` (upper case) in a PHP pattern does not parse; match it with
+  `metavariable-regex: '(?i)^false$'`.
+- `metavariable-regex` is anchored at the start of the text: use `(?s).*\$.*` to find a
+  variable anywhere in an expression.
+- Do not name a fixture directory `tests/`: it is ignored by default.
+- Taint rules follow data inside one function. A value read in a controller and passed to a
+  service is not followed into the service.
+
+## Limits
+
+- The Twig rule is a regular expression, not a parser.
+- Rules look at one project's custom code. They do not know your access model: expect to add
+  `pattern-not-inside` entries or a `.semgrepignore` for what you have reviewed.
+- Static analysis finds patterns. Logic errors (a check that exists but tests the wrong thing)
+  need a review; an LLM-assisted audit is a reasonable complement before a release, not a
+  replacement for these rules in CI.
+- `scripts/install-opengrep.sh` pins the Linux x86_64 binary only.
+
+## Status
+
+Private repository, first version. Before it is published, the licence needs a decision, and
+it should be checked that the Semgrep rule syntax and the rules of other projects were not
+copied in: the PHP and routing rules in `rules/drupal-php.yml` and `rules/drupal-routing.yml`
+were written for the `security-tools` plugin of the same author, the rest were written for
+this repository.

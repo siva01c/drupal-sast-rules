@@ -1,0 +1,13 @@
+{#
+  Fixture for rules/drupal-twig.yml (checked by scripts/check-twig-fixture.py: a line that ends
+  with `{# BAD #}` must be reported, every other line must not be).
+  These are deliberately unsafe examples used only as test input for the rules.
+#}
+<div class="fixture">
+  <p>{{ user_input|raw }}</p> {# BAD #}
+  <p>{{ content.field_body.0 | raw }}</p> {# BAD #}
+  <p>{{ user_input }}</p>
+  <p>{{ label|striptags|e }}</p>
+  <p>{{ drawing_name }}</p>
+  <p>{{ 'a raw string' }}</p>
+</div>

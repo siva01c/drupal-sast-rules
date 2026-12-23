@@ -1,0 +1,27 @@
+name: test-rules
+
+# Validates the rules and runs their `ruleid:` / `ok:` fixtures, so a rule that matches
+# nothing (or too much) fails here instead of shipping.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  rules:
+    runs-on: ubuntu-latest
+    container: semgrep/semgrep:1.182.1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rule tests
+        run: |
+          semgrep --test --metrics=off rules/
+          semgrep scan --metrics=off --json -o /tmp/twig.json --config rules/drupal-twig.yml fixtures/twig
+          python3 scripts/check-twig-fixture.py /tmp/twig.json
+      - name: Shell scripts
+        run: |
+          for f in scripts/*.sh; do bash -n "$f"; done
