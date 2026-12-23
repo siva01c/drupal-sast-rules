@@ -25,6 +25,8 @@ rules:
         True positive when any concatenated or interpolated part can come from
         a request, an entity field or config editable by users. False positive
         when every part is a constant (a table name from a class constant).
+        An integer cast and an identifier escaped with escapeTable(), escapeField()
+        or escapeAlias() are not reported.
         Concatenation into a variable that is passed later is not detected:
         follow `->query($sql)` calls by hand.
       references:
@@ -41,6 +43,10 @@ rules:
           # A variable or a call somewhere in the string: concatenating only literals and
           # class constants (a table name from `Foo::TABLE`) is not reported. The call
           # patterns catch input read without a variable (`\Drupal::request()->query->get()`).
+          # A part that is an integer cast or escaped as an identifier with the connection's
+          # escapeTable() / escapeField() / escapeAlias() is not reported: those are the
+          # Drupal ways to put a number or an identifier, which placeholders cannot take,
+          # into SQL.
           - metavariable-pattern:
               metavariable: $QUERY
               patterns:
@@ -48,11 +54,20 @@ rules:
                     - pattern-regex: '\$[A-Za-z_{]'
                     - pattern: $FUNC(...)
                     - pattern: $CLASS::$METHOD(...)
+                - pattern-not-inside: (int) $X
+                - pattern-not-inside: intval(...)
+                - pattern-not-inside: $CONN->escapeTable(...)
+                - pattern-not-inside: $CONN->escapeField(...)
+                - pattern-not-inside: $CONN->escapeAlias(...)
       - patterns:
           - pattern-either:
               - pattern: db_query($QUERY, ...)
               - pattern: $DB->query($QUERY, ...)
               - pattern: $DB->queryRange($QUERY, ...)
+          # Concatenation is the branch above.
+          - pattern-not: db_query($L . $R, ...)
+          - pattern-not: $DB->query($L . $R, ...)
+          - pattern-not: $DB->queryRange($L . $R, ...)
           # A string with an interpolated variable, or a call such as
           # sprintf() that takes a variable; a bare variable is not reported.
           - metavariable-regex:

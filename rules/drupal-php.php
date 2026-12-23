@@ -74,6 +74,19 @@ class SqlController extends ControllerBase {
     return $this->connection->query('SELECT COUNT(nid) FROM {' . self::TABLE . '} WHERE status = 1');
   }
 
+  public function sanitizedParts(string $table, string $field, $next, string $title) {
+    // ok: drupal-sqli-concatenated-query
+    $this->connection->query('ALTER TABLE {users} AUTO_INCREMENT = ' . (int) $next);
+    // ok: drupal-sqli-concatenated-query
+    $this->connection->query('SHOW COLUMNS FROM {' . $this->connection->escapeTable($table) . '} WHERE Field = :f', [':f' => $field]);
+    // ok: drupal-sqli-concatenated-query
+    $this->connection->query('SELECT ' . $this->connection->escapeField($field) . ' FROM {node} LIMIT ' . intval($next));
+    // ruleid: drupal-sqli-concatenated-query
+    $this->connection->query('SELECT nid FROM {' . $this->connection->escapeTable($table) . "} WHERE title = '" . $title . "'");
+    // ruleid: drupal-sqli-concatenated-query
+    $this->connection->query('ALTER TABLE {users} AUTO_INCREMENT = ' . $next);
+  }
+
   public function placeholder(string $title) {
     // ok: drupal-sqli-concatenated-query
     return $this->connection->query('SELECT nid FROM {node_field_data} WHERE title = :title', [':title' => $title]);
