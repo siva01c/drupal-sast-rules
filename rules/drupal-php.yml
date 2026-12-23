@@ -82,7 +82,7 @@ rules:
       - metavariable-pattern:
           metavariable: $VALUE
           patterns:
-            - pattern-regex: '\$[A-Za-z_]'
+            - pattern-regex: '\$[A-Za-z_{]'
             - pattern-not-inside: $THIS->t(...)
             - pattern-not-inside: t(...)
             - pattern-not-inside: $THIS->formatPlural(...)
@@ -120,7 +120,7 @@ rules:
       - metavariable-pattern:
           metavariable: $VALUE
           patterns:
-            - pattern-regex: '\$[A-Za-z_]'
+            - pattern-regex: '\$[A-Za-z_{]'
             - pattern-not-inside: Xss::filter(...)
             - pattern-not-inside: Xss::filterAdmin(...)
             - pattern-not-inside: Html::escape(...)

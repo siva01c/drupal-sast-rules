@@ -418,4 +418,6 @@ rules:
               - pattern: $THIS->t($TEXT, ...)
               - pattern: t($TEXT, ...)
               - pattern: new TranslatableMarkup($TEXT, ...)
+              - pattern: $THIS->formatPlural($COUNT, $TEXT, ...)
+              - pattern: $THIS->formatPlural($COUNT, $SINGULAR, $TEXT, ...)
           - focus-metavariable: $TEXT

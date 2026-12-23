@@ -194,7 +194,7 @@ rules:
       - metavariable-pattern:
           metavariable: $CMD
           patterns:
-            - pattern-regex: '\$[A-Za-z_]'
+            - pattern-regex: '\$[A-Za-z_{]'
             - pattern-not-inside: escapeshellarg(...)
 
   - id: drupal-eval

@@ -137,6 +137,12 @@ class TaintFixture {
     $e = ['#markup' => \Drupal\Component\Utility\Xss::filter($term)];
     // ruleid: drupal-xss-markup-from-request, drupal-translation-string-from-request
     $f = ['#markup' => t('<b>' . $term . '</b>')];
+    // ruleid: drupal-xss-markup-from-request, drupal-translation-string-from-request
+    $f2 = ['#markup' => $this->t("Results for $term")];
+    // ruleid: drupal-xss-markup-from-request, drupal-translation-string-from-request
+    $f3 = ['#markup' => $this->formatPlural(2, "One result for $term", "@count results for $term")];
+    // ruleid: drupal-xss-markup-from-request, drupal-translation-string-from-request
+    $f4 = ['#markup' => new TranslatableMarkup("Results for ${term}")];
     // ruleid: drupal-xss-markup-from-request
     $g = ['#prefix' => '<div class="' . $term . '">', '#suffix' => '</div>'];
     // ruleid: drupal-xss-markup-from-request

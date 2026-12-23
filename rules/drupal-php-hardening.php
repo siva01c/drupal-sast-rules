@@ -182,6 +182,8 @@ class HardeningFixture {
     exec('convert ' . escapeshellarg($file) . ' ' . $dir);
     // ruleid: drupal-shell-command-with-variable
     exec(escapeshellcmd('convert ' . $file));
+    // ruleid: drupal-shell-command-with-variable
+    exec("convert ${file} out.png");
   }
 
 }
