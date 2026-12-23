@@ -50,13 +50,19 @@ if [ "${1:-}" = "--check" ]; then
   fi
   if [ -n "$AGAINST" ]; then
     # Maintainers: compare the copy with the source repository at that commit. The expected
-    # list of files comes from the source, not from the copy's manifest, and each file's
-    # content is compared byte for byte.
-    expected="$({ git -C "$AGAINST" ls-tree --name-only "$COMMIT" rules/ | grep -E '^rules/[^/]+\.yml$'
-                  printf '%s\n' scripts/scan.sh scripts/install-opengrep.sh scripts/vendor.sh; } | sort)"
-    actual_files="$(cd "$DEST" && find rules scripts -type f | sort)"
+    # list of files comes from the source, not from the copy's manifest, every file of the copy
+    # must be on it (plus the three files the copy adds itself), and each file's content is
+    # compared byte for byte. The commit is the one the caller pins with --expect-commit.
+    [ -n "$EXPECT" ] || fail "--against needs --expect-commit: the commit to compare with"
+    [[ "$COMMIT" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || fail "VERSION does not hold a full commit id"
+    tree="$(git -C "$AGAINST" ls-tree --name-only "$COMMIT" rules/)" || fail "commit $COMMIT is not in $AGAINST"
+    rule_files="$(printf '%s\n' "$tree" | grep -E '^rules/[^/]+\.yml$')" || fail "no rule files at $COMMIT in $AGAINST"
+    expected="$({ printf '%s\n' "$rule_files" scripts/scan.sh scripts/install-opengrep.sh scripts/vendor.sh \
+                  README.md VERSION MANIFEST.sha256; } | sort)"
+    actual_files="$(cd "$DEST" && find . -type f | sed 's#^\./##' | sort)"
     [ "$expected" = "$actual_files" ] || fail "the files of the copy differ from the source at $COMMIT"
     while read -r file; do
+      case "$file" in README.md|VERSION|MANIFEST.sha256) continue ;; esac
       git -C "$AGAINST" show "$COMMIT:$file" | cmp -s - "$DEST/$file" || fail "$file differs from $COMMIT in $AGAINST"
     done <<< "$expected"
   fi

@@ -85,7 +85,7 @@ pull request can change them together with the rules. The check finds accidental
 half-updated copy, and it forces a rule change to touch the pinned hash in the workflow file,
 which is easy to see in review. It is not tamper-proof against someone who may change both:
 require a code owner for `.sast/` and the workflow. A maintainer can prove a copy with
-`--check --against /path/to/drupal-sast-rules`, which takes the expected file list and the
+`--check --expect-commit <sha> --against /path/to/drupal-sast-rules`, which takes the expected file list and the
 contents from the source commit, not from the copy. Updating a project means copying again from
 a newer commit and committing the difference.
 
