@@ -5,7 +5,7 @@
 #   scripts/vendor.sh PROJECT_DIR/.sast            copy, write VERSION and MANIFEST.sha256
 #   scripts/vendor.sh --check PROJECT_DIR/.sast    verify the copy against its manifest
 #
-# Copied: rules/*.yml, scripts/scan.sh, scripts/install-opengrep.sh. Not copied: fixtures and
+# Copied: rules/*.yml, scripts/scan.sh, scripts/install-opengrep.sh and this script (for --check). Not copied: fixtures and
 # tests (they hold deliberately unsafe examples), CI templates, docs.
 # VERSION holds the commit of this repository the copy was taken from; the source tree must be
 # clean and committed, so the commit really describes the copy. To update a project, run the
@@ -32,14 +32,13 @@ COMMIT="$(git -C "$HERE" rev-parse HEAD)"
 rm -rf "${DEST:?}"
 mkdir -p "$DEST/rules" "$DEST/scripts"
 cp "$HERE"/rules/*.yml "$DEST/rules/"
-cp "$HERE/scripts/scan.sh" "$HERE/scripts/install-opengrep.sh" "$DEST/scripts/"
+cp "$HERE/scripts/scan.sh" "$HERE/scripts/install-opengrep.sh" "$HERE/scripts/vendor.sh" "$DEST/scripts/"   # vendor.sh: CI runs its --check
 cat > "$DEST/README.md" <<EOT
 # .sast
 
 A copy of the Drupal rules and scan scripts of drupal-sast-rules, taken at one exact commit
-(see VERSION). Do not edit the files here: \`scripts/vendor.sh --check .sast\` (in
-drupal-sast-rules) or \`sha256sum -c MANIFEST.sha256\` here fails when a file differs from the
-manifest. To change a rule, change it in drupal-sast-rules and copy it again.
+(see VERSION). Do not edit the files here: \`.sast/scripts/vendor.sh --check .sast\` (run
+from the project root) fails when a file differs from the manifest or a file was added. To change a rule, change it in drupal-sast-rules and copy it again.
 EOT
 printf 'commit: %s\ndate: %s\nsource: drupal-sast-rules\n' "$COMMIT" "$(git -C "$HERE" show -s --format=%cI HEAD)" > "$DEST/VERSION"
 (cd "$DEST" && find . -type f ! -name MANIFEST.sha256 | sed 's#^\./##' | sort | xargs sha256sum > MANIFEST.sha256)

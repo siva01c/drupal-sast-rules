@@ -69,13 +69,13 @@ While this repository is private, or when a CI runner must not hold a token for 
 rules into the project at one exact version:
 
 ```bash
-scripts/vendor.sh /path/to/project/.sast            # copies rules/*.yml and the two scan scripts
+scripts/vendor.sh /path/to/project/.sast            # copies rules/*.yml and the scripts
 scripts/vendor.sh --check /path/to/project/.sast    # verifies the copy against its manifest
 ```
 
 `.sast/VERSION` names the commit the copy was taken from and `.sast/MANIFEST.sha256` lists every
 file, so CI can refuse a copy that was edited by hand (`scripts/vendor.sh --check`, or
-`sha256sum -c MANIFEST.sha256` inside `.sast`). Updating a project means copying again from a
+`.sast/scripts/vendor.sh --check .sast` in the project). Updating a project means copying again from a
 newer commit and committing the difference.
 
 Parse problems that cannot be fixed (a YAML file the engine does not understand, a PHP construct
