@@ -12,9 +12,10 @@
 #                               default: error (FAIL_ON)
 #   --rules DIR                 rules directory (default: rules/ next to this script)
 #   --exclude PATTERN           repeatable; passed to the engine
-#   --known-partial FILE        with --strict: paths listed in FILE (one per line, `#` comments)
-#                               are tolerated when the engine cannot fully analyse them; any
-#                               other file with a parse problem still fails
+#   --known-partial FILE        with --strict: tolerate known parse problems. One entry per line,
+#                               `PATH :: ERROR TYPE` (for example `src/A.php :: PartialParsing`),
+#                               `#` comments. A listed file with another error type, any other
+#                               file, and every timeout still fail
 #   --strict                    also fail (exit 2) when the engine could not fully analyse a file
 #                               (parse errors); without it only fatal engine errors and a scan that
 #                               reached no file at all stop the job, parse problems are printed
@@ -38,7 +39,7 @@ PATHS=()
 STRICT=0
 KNOWN_PARTIAL=""
 
-usage() { sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 die() { echo "scan.sh: $*" >&2; exit 2; }
 
 while [ "$#" -gt 0 ]; do
@@ -106,12 +107,26 @@ strict = sys.argv[3] == "1"
 errors = data.get("errors", [])
 fatal = [e for e in errors if e.get("level") == "error"]
 partial = [e for e in errors if e.get("level") != "error"]
+def kind(error):
+    """The error type as one word: the engine reports it as a string or as [name, details]."""
+    t = error.get("type")
+    return str(t[0] if isinstance(t, list) and t else t)
+
 known = set()
 if sys.argv[4]:
-    known = {l.strip() for l in open(sys.argv[4]) if l.strip() and not l.lstrip().startswith("#")}
-tolerated = [e for e in partial if e.get("path") in known]
-partial = [e for e in partial if e.get("path") not in known]
-stale = sorted(known - {e.get("path") for e in tolerated})
+    for number, line in enumerate(open(sys.argv[4]), 1):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        path, sep, wanted = (part.strip() for part in line.partition("::"))
+        if not sep or not path or not wanted:
+            print(f"scan.sh: {sys.argv[4]}:{number}: expected `PATH :: ERROR TYPE`", file=sys.stderr)
+            sys.exit(2)
+        known.add((path, wanted))
+# A timeout is never tolerated: the file was not analysed at all.
+tolerated = [e for e in partial if (e.get("path"), kind(e)) in known and "imeout" not in kind(e)]
+partial = [e for e in partial if e not in tolerated]
+stale = sorted(known - {(e.get("path"), kind(e)) for e in tolerated})
 scanned = data.get("paths", {}).get("scanned", [])
 if not scanned:
     print("scan.sh: the engine reached no file; check the paths and .semgrepignore", file=sys.stderr)
@@ -119,13 +134,16 @@ if not scanned:
 for e in fatal:
     print(f"scan.sh: engine error: {e.get('type', '?')} {e.get('path', '')}", file=sys.stderr)
 if tolerated:
-    print(f"note: {len(tolerated)} known file(s) not fully analysed (listed in the known-partial file)", file=sys.stderr)
+    print(f"note: {len(tolerated)} known file(s) not fully analysed (listed in the known-partial file):", file=sys.stderr)
+    for e in tolerated:
+        print(f"  {e.get('path')} :: {kind(e)}", file=sys.stderr)
 if stale:
-    print("note: listed in the known-partial file but no longer a problem (remove them): " + ", ".join(stale), file=sys.stderr)
+    print("note: listed in the known-partial file but no longer a problem (remove them): "
+          + ", ".join(f"{p} :: {t}" for p, t in stale), file=sys.stderr)
 if partial:
     print(f"warning: {len(partial)} file(s) not fully analysed (parse problems)", file=sys.stderr)
     for e in partial[:10]:
-        print(f"  {e.get('path', '?')}: {e.get('type', '?')}", file=sys.stderr)
+        print(f"  {e.get('path', '?')} :: {kind(e)}", file=sys.stderr)
 if fatal or (strict and partial):
     sys.exit(2)
 rank = {"INFO": 1, "WARNING": 2, "ERROR": 3}
