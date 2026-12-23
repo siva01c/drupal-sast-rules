@@ -131,10 +131,16 @@ Things that cost time here:
   replacement for these rules in CI.
 - `scripts/install-opengrep.sh` pins the Linux x86_64 binary only.
 
+## Contributing
+
+Rules, fixtures, documentation, commit messages, pull requests and comments in this repository
+are written as if the repository were public: keep examples generic, and put no project
+names, hosts, ports, paths, tokens or issue-tracker references in them. A fixture shows a
+pattern, not someone's code.
+
 ## Status
 
-Private repository, first version. Before it is published, the licence needs a decision, and
-it should be checked that the Semgrep rule syntax and the rules of other projects were not
-copied in: the PHP and routing rules in `rules/drupal-php.yml` and `rules/drupal-routing.yml`
-were written for the `security-tools` plugin of the same author, the rest were written for
-this repository.
+First version; the repository is private until the licence is chosen. Before it is published,
+check that no rule was copied from another project: the PHP and routing rules in
+`rules/drupal-php.yml` and `rules/drupal-routing.yml` were written for the `security-tools`
+plugin of the same author, the rest were written for this repository.
