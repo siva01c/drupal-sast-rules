@@ -63,6 +63,26 @@ Start with custom code only (`web/modules/custom`, `web/themes/custom`): core, c
 `vendor/` are the Drupal security team's and Composer's business, and scanning them buries the
 signal. Copy [.semgrepignore.example](.semgrepignore.example) to `.semgrepignore` in the project.
 
+### Without access to this repository: a vendored copy
+
+While this repository is private, or when a CI runner must not hold a token for it, copy the
+rules into the project at one exact version:
+
+```bash
+scripts/vendor.sh /path/to/project/.sast            # copies rules/*.yml and the two scan scripts
+scripts/vendor.sh --check /path/to/project/.sast    # verifies the copy against its manifest
+```
+
+`.sast/VERSION` names the commit the copy was taken from and `.sast/MANIFEST.sha256` lists every
+file, so CI can refuse a copy that was edited by hand (`scripts/vendor.sh --check`, or
+`sha256sum -c MANIFEST.sha256` inside `.sast`). Updating a project means copying again from a
+newer commit and committing the difference.
+
+Parse problems that cannot be fixed (a YAML file the engine does not understand, a PHP construct
+it only parses partly) are listed once, one path per line, in a file passed with
+`--known-partial FILE`. With `--strict` the listed files are tolerated and every other file with
+a parse problem fails the job; the scan also says when a listed file no longer needs to be there.
+
 ## Rules, in short
 
 | File | Language | Rules |

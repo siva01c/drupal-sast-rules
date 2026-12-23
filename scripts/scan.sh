@@ -12,6 +12,9 @@
 #                               default: error (FAIL_ON)
 #   --rules DIR                 rules directory (default: rules/ next to this script)
 #   --exclude PATTERN           repeatable; passed to the engine
+#   --known-partial FILE        with --strict: paths listed in FILE (one per line, `#` comments)
+#                               are tolerated when the engine cannot fully analyse them; any
+#                               other file with a parse problem still fails
 #   --strict                    also fail (exit 2) when the engine could not fully analyse a file
 #                               (parse errors); without it only fatal engine errors and a scan that
 #                               reached no file at all stop the job, parse problems are printed
@@ -33,8 +36,9 @@ RULES="${RULES:-$HERE/../rules}"
 EXCLUDES=()
 PATHS=()
 STRICT=0
+KNOWN_PARTIAL=""
 
-usage() { sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 die() { echo "scan.sh: $*" >&2; exit 2; }
 
 while [ "$#" -gt 0 ]; do
@@ -46,6 +50,7 @@ while [ "$#" -gt 0 ]; do
     --rules) RULES="${2:?}"; shift 2 ;;
     --exclude) EXCLUDES+=(--exclude "${2:?}"); shift 2 ;;
     --strict) STRICT=1; shift ;;
+    --known-partial) KNOWN_PARTIAL="${2:?}"; [ -r "$KNOWN_PARTIAL" ] || die "cannot read $KNOWN_PARTIAL"; shift 2 ;;
     -h|--help) usage ;;
     --*) die "unknown option $1" ;;
     *) PATHS+=("$1"); shift ;;
@@ -94,19 +99,29 @@ esac
 [ -s "$JSON" ] || die "$ENGINE wrote no result"
 [ "$FORMAT" = json ] && cp "$JSON" "$OUTPUT"
 
-python3 -I - "$JSON" "$FAIL_ON" "$STRICT" <<'PY'
+python3 -I - "$JSON" "$FAIL_ON" "$STRICT" "$KNOWN_PARTIAL" <<'PY'
 import collections, json, sys
 data = json.load(open(sys.argv[1]))
 strict = sys.argv[3] == "1"
 errors = data.get("errors", [])
 fatal = [e for e in errors if e.get("level") == "error"]
 partial = [e for e in errors if e.get("level") != "error"]
+known = set()
+if sys.argv[4]:
+    known = {l.strip() for l in open(sys.argv[4]) if l.strip() and not l.lstrip().startswith("#")}
+tolerated = [e for e in partial if e.get("path") in known]
+partial = [e for e in partial if e.get("path") not in known]
+stale = sorted(known - {e.get("path") for e in tolerated})
 scanned = data.get("paths", {}).get("scanned", [])
 if not scanned:
     print("scan.sh: the engine reached no file; check the paths and .semgrepignore", file=sys.stderr)
     sys.exit(2)
 for e in fatal:
     print(f"scan.sh: engine error: {e.get('type', '?')} {e.get('path', '')}", file=sys.stderr)
+if tolerated:
+    print(f"note: {len(tolerated)} known file(s) not fully analysed (listed in the known-partial file)", file=sys.stderr)
+if stale:
+    print("note: listed in the known-partial file but no longer a problem (remove them): " + ", ".join(stale), file=sys.stderr)
 if partial:
     print(f"warning: {len(partial)} file(s) not fully analysed (parse problems)", file=sys.stderr)
     for e in partial[:10]:
