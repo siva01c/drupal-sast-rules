@@ -40,9 +40,18 @@ git -C "$D" init -q
 expect 1 "scan.sh scans a .module file"                   scan "$D" --strict web/modules/custom
 grep -q 'demo.module' "$WORK/out" && echo "ok   the finding names demo.module" \
   || { echo "FAIL the finding does not name demo.module"; fails=$((fails + 1)); }
-! grep -q 'fixture.module' "$WORK/out" && echo "ok   .semgrepignore still applies to .module files" \
+! grep -qE 'ERROR +[^ ]*fixture\.module' "$WORK/out" && echo "ok   .semgrepignore still applies to .module files" \
   || { echo "FAIL tests/fixture.module was scanned despite .semgrepignore"; fails=$((fails + 1)); }
 expect 0 "a clean .module file passes"                    scan "$D" --strict web/modules/custom/clean
+# A negated pattern re-includes a file; a .gitignore rule does not hide one from the scan.
+printf 'tests/\n*.module\n!demo.module\n' > "$D/.semgrepignore"
+expect 1 "a !pattern in .semgrepignore re-includes a file" scan "$D" --strict web/modules/custom/demo
+printf 'tests/\n' > "$D/.semgrepignore"
+mkdir -p "$D/web/modules/custom/other"
+cp "$D/web/modules/custom/demo/demo.module" "$D/web/modules/custom/other/other.module"
+printf '*.module\n' > "$D/.gitignore"
+expect 1 "a .gitignore rule does not hide a .module file" scan "$D" --strict web/modules/custom/other
+rm "$D/.gitignore"
 
 # --- vendor.sh
 expect 0 "vendor.sh copies into a new directory"          "$HERE/scripts/vendor.sh" "$WORK/app/.sast"

@@ -108,13 +108,23 @@ if [ "${#DRUPAL_PHP[@]}" -gt 0 ] && [ -f .semgrepignore ] && git rev-parse --git
   [ "$rc" -le 1 ] || { rm -f "$IGNORED"; die "git check-ignore failed (exit $rc)"; }
   KEEP=()
   while IFS= read -r -d '' f; do KEEP+=("$f"); done < <(python3 -I -c '
-import sys
+import os, sys
 fields = sys.stdin.buffer.read().split(b"\0")
-# Records of four fields: source, line, pattern, path; an empty pattern is not ignored.
+own = os.fsencode(sys.argv[1])
+skipped = []
+# Records of four fields: source, line, pattern, path. A file is dropped only when the match
+# comes from .semgrepignore and is not a negation (`!pattern` re-includes it). A match from a
+# .gitignore that git checks too keeps the file: scanning one file too many is the safe error.
 for i in range(0, len(fields) - 3, 4):
-    if not fields[i + 2]:
-        sys.stdout.buffer.write(fields[i + 3] + b"\0")
-' < "$IGNORED")
+    source, pattern, path = fields[i], fields[i + 2], fields[i + 3]
+    if pattern and not pattern.startswith(b"!") and os.path.realpath(source) == own:
+        skipped.append(path.decode(errors="replace"))
+    else:
+        sys.stdout.buffer.write(path + b"\0")
+if skipped:
+    print(f"note: {len(skipped)} Drupal PHP file(s) skipped by .semgrepignore: " + ", ".join(skipped[:10])
+          + (" ..." if len(skipped) > 10 else ""), file=sys.stderr)
+' "$(realpath .semgrepignore)" < "$IGNORED")
   rm -f "$IGNORED"
   DRUPAL_PHP=(${KEEP[@]+"${KEEP[@]}"})
 fi
