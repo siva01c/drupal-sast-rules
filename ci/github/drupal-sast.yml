@@ -51,12 +51,16 @@ jobs:
         run: .sast/scripts/install-opengrep.sh .bin
 
       - name: Scan
-        # Fails the job on a finding of severity ERROR; warnings are reported only.
+        # Fails the job on a finding of severity ERROR; warnings are reported only. --strict
+        # also fails it when a file could not be fully analysed (a parse error or a timeout),
+        # so a file the engine skipped cannot hide a finding. Files that never parse (some
+        # Drupal config YAML) belong in `.semgrepignore`; drop --strict only if you accept
+        # the risk.
         run: |
           # SCAN_PATHS is a list of paths: it must be split into words, so it is not quoted.
           # shellcheck disable=SC2086
           .sast/scripts/scan.sh --engine "$ENGINE" --format sarif --output drupal-sast.sarif \
-            --fail-on error $SCAN_PATHS
+            --fail-on error --strict $SCAN_PATHS
 
       - name: Keep the report
         if: always()

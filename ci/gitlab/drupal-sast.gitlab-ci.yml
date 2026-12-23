@@ -31,9 +31,12 @@ drupal-sast:
     - git -C .sast checkout -q FETCH_HEAD && rm -rf .sast/.git
     - .sast/scripts/install-opengrep.sh .bin
   script:
-    # Fails the job on a finding of severity ERROR; warnings are reported only.
+    # Fails the job on a finding of severity ERROR; warnings are reported only. --strict
+    # also fails it when a file could not be fully analysed (a parse error or a timeout), so
+    # a file the engine skipped cannot hide a finding. Files that never parse (some Drupal
+    # config YAML) belong in `.semgrepignore`; drop --strict only if you accept the risk.
     - .sast/scripts/scan.sh --engine "$ENGINE" --format gitlab-sast --output gl-sast-report.json
-        --fail-on error $SCAN_PATHS
+        --fail-on error --strict $SCAN_PATHS
   artifacts:
     when: always
     paths:

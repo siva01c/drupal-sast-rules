@@ -49,7 +49,7 @@ docker run --rm -v "$PWD:/work" -v /path/to/drupal-sast-rules:/rules:ro -w /work
 | GitHub Actions | [ci/github/drupal-sast.yml](ci/github/drupal-sast.yml) | checks out the rules at a pinned ref, installs Opengrep, scans, uploads the SARIF report as an artifact and to code scanning |
 | GitLab CI | [ci/gitlab/drupal-sast.gitlab-ci.yml](ci/gitlab/drupal-sast.gitlab-ci.yml) | fetches the rules at a pinned ref, installs Opengrep, scans, publishes the GitLab SAST report |
 
-Both fail the pipeline on an `ERROR` finding only. While this repository is private the job
+Both fail the pipeline on an `ERROR` finding and, with `--strict`, when the engine could not fully analyse a file (a parse error or a timeout). On a real project the first run usually names a few files that never parse (some Drupal config YAML): put them in `.semgrepignore`. `scan.sh` run by hand does not fail on parse problems unless you pass `--strict`; it prints them. While this repository is private the job
 needs a read token for it (`DRUPAL_SAST_RULES_TOKEN`; the files say how to create it). Pin
 `RULES_REF` to a commit SHA: a rule update then reaches a project only when someone changes
 that line.
