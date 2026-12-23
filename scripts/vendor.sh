@@ -10,9 +10,12 @@
 #
 # Copied: rules/*.yml, scripts/scan.sh, scripts/install-opengrep.sh and this script (for --check). Not copied: fixtures and
 # tests (they hold deliberately unsafe examples), CI templates, docs.
-# VERSION holds the commit of this repository the copy was taken from; the source tree must be
-# clean and committed, so the commit really describes the copy. To update a project, run the
-# first form again from a newer checkout and commit the changes in the project.
+# VERSION holds the commit of this repository the copy was taken from; rules/ and scripts/ must
+# be clean (no change and no untracked file), and only tracked files are copied, so the commit
+# really describes the copy. To update a project, run the first form again from a newer
+# checkout and commit the changes in the project.
+# The first form replaces DIR. It refuses a directory that is neither empty nor an earlier
+# copy, and it runs only from a checkout of this repository, not from a copy.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -77,12 +80,30 @@ if [ "${1:-}" = "--check" ]; then
 fi
 
 DEST="${1:?usage: vendor.sh DIR}"
-git -C "$HERE" diff --quiet HEAD -- rules scripts || { echo "vendor.sh: uncommitted changes in rules/ or scripts/" >&2; exit 1; }
+fail() { echo "vendor.sh: $*" >&2; exit 1; }
+# In a copy, HERE is a directory of the project: its commit would be the project's, not ours.
+TOP="$(git -C "$HERE" rev-parse --show-toplevel 2>/dev/null)" || fail "$HERE is not a git checkout"
+[ "$TOP" = "$(cd "$HERE" && pwd -P)" ] && [ ! -e "$HERE/VERSION" ] \
+  || fail "run this from a checkout of drupal-sast-rules, not from a vendored copy"
+[ -z "$(git -C "$HERE" status --porcelain -- rules scripts)" ] \
+  || fail "uncommitted changes or untracked files in rules/ or scripts/"
 COMMIT="$(git -C "$HERE" rev-parse HEAD)"
+
+# DIR is replaced as a whole: only an empty directory or an earlier copy, never anything else.
+if [ -e "$DEST" ] || [ -L "$DEST" ]; then
+  [ -d "$DEST" ] && [ ! -L "$DEST" ] || fail "$DEST is not a plain directory"
+  if [ -n "$(ls -A "$DEST")" ]; then
+    grep -qx 'source: drupal-sast-rules' "$DEST/VERSION" 2>/dev/null \
+      || fail "$DEST is not empty and not an earlier copy (no VERSION of drupal-sast-rules); not replacing it"
+  fi
+fi
 
 rm -rf "${DEST:?}"
 mkdir -p "$DEST/rules" "$DEST/scripts"
-cp "$HERE"/rules/*.yml "$DEST/rules/"
+# Tracked rule files only: an ignored or forgotten file in rules/ is not part of the commit.
+git -C "$HERE" ls-files rules | grep -E '^rules/[^/]+\.yml$' | while read -r file; do
+  cp "$HERE/$file" "$DEST/rules/"
+done
 cp "$HERE/scripts/scan.sh" "$HERE/scripts/install-opengrep.sh" "$HERE/scripts/vendor.sh" "$DEST/scripts/"   # vendor.sh: CI runs its --check
 cat > "$DEST/README.md" <<EOT
 # .sast

@@ -25,3 +25,16 @@ jobs:
       - name: Shell scripts
         run: |
           for f in scripts/*.sh; do bash -n "$f"; done
+
+  # The CI examples run Opengrep by default: the same fixtures must pass on it, and the
+  # pinned download in install-opengrep.sh must still work.
+  opengrep:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Opengrep (pinned checksum)
+        run: scripts/install-opengrep.sh .bin
+      - name: Rule tests on Opengrep
+        run: .bin/opengrep test rules/
+      - name: Scan and vendor scripts
+        run: scripts/test-scripts.sh

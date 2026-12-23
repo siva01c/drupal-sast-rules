@@ -16,6 +16,9 @@
 #                               `PATH :: ERROR TYPE` (for example `src/A.php :: PartialParsing`),
 #                               `#` comments. A listed file with another error type, any other
 #                               file, and every timeout still fail
+#   --disable-nosem             report findings on lines marked `nosemgrep` too. Use it where the
+#                               scanned code is not trusted to suppress its own findings (a
+#                               pull request gate); the project's `.semgrepignore` still applies
 #   --strict                    also fail (exit 2) when the engine could not fully analyse a file
 #                               (parse errors); without it only fatal engine errors and a scan that
 #                               reached no file at all stop the job, parse problems are printed
@@ -37,9 +40,10 @@ RULES="${RULES:-$HERE/../rules}"
 EXCLUDES=()
 PATHS=()
 STRICT=0
+NOSEM=0
 KNOWN_PARTIAL=""
 
-usage() { sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 die() { echo "scan.sh: $*" >&2; exit 2; }
 
 while [ "$#" -gt 0 ]; do
@@ -51,6 +55,7 @@ while [ "$#" -gt 0 ]; do
     --rules) RULES="${2:?}"; shift 2 ;;
     --exclude) EXCLUDES+=(--exclude "${2:?}"); shift 2 ;;
     --strict) STRICT=1; shift ;;
+    --disable-nosem) NOSEM=1; shift ;;
     --known-partial) KNOWN_PARTIAL="${2:?}"; [ -r "$KNOWN_PARTIAL" ] || die "cannot read $KNOWN_PARTIAL"; shift 2 ;;
     -h|--help) usage ;;
     --*) die "unknown option $1" ;;
@@ -76,6 +81,7 @@ esac
 
 ARGS=(scan --config "$RULES")
 [ "$ENGINE" = semgrep ] && ARGS+=(--metrics=off --disable-version-check)
+[ "$NOSEM" = 1 ] && ARGS+=(--disable-nosem)
 
 # Existing paths only: a project without a theme directory is not an error.
 SCAN=()
@@ -146,11 +152,13 @@ if partial:
         print(f"  {e.get('path', '?')} :: {kind(e)}", file=sys.stderr)
 if fatal or (strict and partial):
     sys.exit(2)
-rank = {"INFO": 1, "WARNING": 2, "ERROR": 3}
+# Both spellings of the severity scale; a severity this script does not know blocks like an
+# error, so a rule with a new or mistyped severity cannot pass the gate unnoticed.
+rank = {"INFO": 1, "LOW": 1, "WARNING": 2, "MEDIUM": 2, "ERROR": 3, "HIGH": 3, "CRITICAL": 3}
 limit = {"error": 3, "warning": 2, "info": 1, "none": 99}[sys.argv[2]]
 count = collections.Counter(r["extra"]["severity"] for r in data["results"])
 print(f"findings: {count.get('ERROR', 0)} error, {count.get('WARNING', 0)} warning, {count.get('INFO', 0)} info")
-blocking = [r for r in data["results"] if rank.get(r["extra"]["severity"], 0) >= limit]
+blocking = [r for r in data["results"] if rank.get(r["extra"]["severity"], 3) >= limit]
 for r in blocking[:30]:
     print(f"  {r['extra']['severity']:7} {r['path']}:{r['start']['line']}  {r['check_id'].split('.')[-1]}")
 if len(blocking) > 30:

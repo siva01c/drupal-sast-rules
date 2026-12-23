@@ -24,6 +24,8 @@ drupal-sast:
     - apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates curl git python3 >/dev/null
     # The token goes into one request header, not into .git/config, and is dropped right after
     # the fetch, before anything from the merge request is processed.
+    # A `.sast` directory that came with the merge request must not survive next to the rules.
+    - rm -rf .sast
     - git init -q .sast
     - AUTH="$(printf 'x-access-token:%s' "$DRUPAL_SAST_RULES_TOKEN" | base64 -w0)"
     - git -C .sast -c http.extraHeader="Authorization: Basic $AUTH" fetch -q --depth 1 "https://${RULES_REPO_URL}" "$RULES_REF"
@@ -35,8 +37,11 @@ drupal-sast:
     # also fails it when a file could not be fully analysed (a parse error or a timeout), so
     # a file the engine skipped cannot hide a finding. Files that never parse (some Drupal
     # config YAML) belong in `.semgrepignore`; drop --strict only if you accept the risk.
+    # --disable-nosem: a merge request cannot silence a finding with a `nosemgrep` comment. It
+    # can still add paths to `.semgrepignore`, so put that file and `.gitlab-ci.yml` under a
+    # code owner.
     - .sast/scripts/scan.sh --engine "$ENGINE" --format gitlab-sast --output gl-sast-report.json
-        --fail-on error --strict $SCAN_PATHS
+        --fail-on error --strict --disable-nosem $SCAN_PATHS
   artifacts:
     when: always
     paths:

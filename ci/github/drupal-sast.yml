@@ -55,12 +55,14 @@ jobs:
         # also fails it when a file could not be fully analysed (a parse error or a timeout),
         # so a file the engine skipped cannot hide a finding. Files that never parse (some
         # Drupal config YAML) belong in `.semgrepignore`; drop --strict only if you accept
-        # the risk.
+        # the risk. --disable-nosem: a pull request cannot silence a finding with a
+        # `nosemgrep` comment. It can still add paths to `.semgrepignore`, so put that file,
+        # this workflow and `.sast/` under a code owner.
         run: |
           # SCAN_PATHS is a list of paths: it must be split into words, so it is not quoted.
           # shellcheck disable=SC2086
           .sast/scripts/scan.sh --engine "$ENGINE" --format sarif --output drupal-sast.sarif \
-            --fail-on error --strict $SCAN_PATHS
+            --fail-on error --strict --disable-nosem $SCAN_PATHS
 
       - name: Keep the report
         if: always()
@@ -75,7 +77,7 @@ jobs:
       # artifact above.
       - name: Upload to code scanning
         if: always() && hashFiles('drupal-sast.sarif') != ''
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: drupal-sast.sarif
           category: drupal-sast

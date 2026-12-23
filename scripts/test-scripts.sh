@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Smoke tests for scan.sh and vendor.sh: the gate's exit codes and the guards of the copy.
+# Needs an engine for scan.sh (OPENGREP_BIN, or .bin/opengrep from install-opengrep.sh).
+#
+#   scripts/test-scripts.sh
+set -euo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+export OPENGREP_BIN="${OPENGREP_BIN:-$HERE/.bin/opengrep}"
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+
+fails=0
+expect() {  # expect CODE DESCRIPTION COMMAND...
+  local want="$1" what="$2" got=0; shift 2
+  "$@" >"$WORK/out" 2>&1 || got=$?
+  if [ "$got" = "$want" ]; then echo "ok   $what"; else echo "FAIL $what: exit $got, expected $want"; sed 's/^/     /' "$WORK/out"; fails=$((fails + 1)); fi
+}
+
+# --- scan.sh: a project with one ERROR finding, one suppressed with a comment, one clean file
+P="$WORK/project/web/modules/custom/demo"
+mkdir -p "$P/src" "$WORK/clean/web/modules/custom/demo/src"
+printf '<?php\nfunction demo_run($code) {\n  eval($code);\n}\n' > "$P/src/bad.php"
+printf '<?php\nfunction demo_quiet($code) {\n  // nosemgrep\n  eval($code);\n}\n' > "$WORK/clean/web/modules/custom/demo/src/quiet.php"
+printf '<?php\nfunction demo_ok() {\n  return 1;\n}\n' > "$WORK/clean/web/modules/custom/demo/src/ok.php"
+scan() { (cd "$1" && shift && "$HERE/scripts/scan.sh" "$@"); }
+expect 1 "scan.sh fails on an ERROR finding"              scan "$WORK/project" --strict web/modules/custom
+expect 0 "scan.sh --fail-on none passes"                  scan "$WORK/project" --fail-on none web/modules/custom
+expect 0 "scan.sh honours nosemgrep by default"           scan "$WORK/clean" --strict web/modules/custom
+expect 1 "scan.sh --disable-nosem reports it"             scan "$WORK/clean" --strict --disable-nosem web/modules/custom
+expect 2 "scan.sh stops when no path exists"              scan "$WORK/clean" web/nothing
+
+# --- vendor.sh
+expect 0 "vendor.sh copies into a new directory"          "$HERE/scripts/vendor.sh" "$WORK/app/.sast"
+expect 0 "vendor.sh --check accepts the copy"             "$HERE/scripts/vendor.sh" --check "$WORK/app/.sast"
+expect 0 "vendor.sh replaces an earlier copy"             "$HERE/scripts/vendor.sh" "$WORK/app/.sast"
+expect 0 "the copy checks itself"                         bash "$WORK/app/.sast/scripts/vendor.sh" --check "$WORK/app/.sast"
+echo keep > "$WORK/app/keep.txt"
+expect 1 "vendor.sh refuses a directory that is not a copy" "$HERE/scripts/vendor.sh" "$WORK/app"
+[ -f "$WORK/app/keep.txt" ] && [ -d "$WORK/app/.sast" ] && echo "ok   the refused directory is untouched" || { echo "FAIL the refused directory was removed"; fails=$((fails + 1)); }
+expect 1 "a copy refuses to make a copy"                  bash "$WORK/app/.sast/scripts/vendor.sh" "$WORK/second"
+echo 'rules: []' > "$WORK/app/.sast/rules/extra.yml"
+expect 1 "vendor.sh --check refuses an extra file"        "$HERE/scripts/vendor.sh" --check "$WORK/app/.sast"
+
+[ "$fails" = 0 ] || { echo "$fails test(s) failed"; exit 1; }
+echo "all script tests passed"
