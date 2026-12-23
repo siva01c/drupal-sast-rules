@@ -70,18 +70,25 @@ rules into the project at one exact version:
 
 ```bash
 scripts/vendor.sh /path/to/project/.sast            # copies rules/*.yml and the scripts
-scripts/vendor.sh --check /path/to/project/.sast    # verifies the copy against its manifest
+scripts/vendor.sh --check [--expect-commit SHA] [--against /path/to/drupal-sast-rules] /path/to/project/.sast
 ```
 
 `.sast/VERSION` names the commit the copy was taken from and `.sast/MANIFEST.sha256` lists every
-file, so CI can refuse a copy that was edited by hand (`scripts/vendor.sh --check`, or
-`.sast/scripts/vendor.sh --check .sast` in the project). Updating a project means copying again from a
-newer commit and committing the difference.
+file. `--check` refuses a copy with a changed file, an extra file, a symlink, or (with
+`--expect-commit`) a different commit; the copy carries its own `vendor.sh`, so CI can run
+`.sast/scripts/vendor.sh --check --expect-commit <sha> .sast` without access to this repository.
+The manifest lives in the copy, so a pull request can change it together with the rules: that
+check finds accidental edits and half-updated copies. To catch a deliberate change, pin the
+commit in the workflow and require a code owner for `.sast/` and the workflow; a maintainer can
+compare the copy with this repository (`--against`). Updating a project means copying again
+from a newer commit and committing the difference.
 
 Parse problems that cannot be fixed (a YAML file the engine does not understand, a PHP construct
-it only parses partly) are listed once, one path per line, in a file passed with
-`--known-partial FILE`. With `--strict` the listed files are tolerated and every other file with
-a parse problem fails the job; the scan also says when a listed file no longer needs to be there.
+it only parses partly) are listed once in a file passed with `--known-partial FILE`, one
+`PATH :: ERROR TYPE` per line (for example `src/A.php :: PartialParsing`; the scan prints the
+type of every problem). With `--strict` a listed file is tolerated only with that error type;
+every other file, another error type and every timeout fail the job, and the scan says when a
+listed entry no longer needs to be there.
 
 ## Rules, in short
 
