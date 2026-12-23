@@ -13,7 +13,7 @@ GitLab CI.
 - **One scan command** for both engines and both CI systems: `scripts/scan.sh`.
 - **Pinned.** The Opengrep binary is checked against a SHA-256 stored in the script before it
   runs; the Semgrep image is pinned by version.
-- **Licence:** not decided yet (see [Status](#status)).
+- **Licence:** [MIT](LICENSE).
 
 ## Quick start
 
@@ -196,9 +196,8 @@ are written as if the repository were public: keep examples generic, and put no 
 names, hosts, ports, paths, tokens or issue-tracker references in them. A fixture shows a
 pattern, not someone's code.
 
-## Status
+## Licence
 
-First version; the repository is private until the licence is chosen. Before it is published,
-check that no rule was copied from another project: the PHP and routing rules in
-`rules/drupal-php.yml` and `rules/drupal-routing.yml` were written for the `security-tools`
-plugin of the same author, the rest were written for this repository.
+[MIT](LICENSE). The PHP and routing rules in `rules/drupal-php.yml` and
+`rules/drupal-routing.yml` started in the `security-tools` plugin of the same author; the rest
+were written for this repository.
