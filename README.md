@@ -74,14 +74,20 @@ scripts/vendor.sh --check [--expect-commit SHA] [--against /path/to/drupal-sast-
 ```
 
 `.sast/VERSION` names the commit the copy was taken from and `.sast/MANIFEST.sha256` lists every
-file. `--check` refuses a copy with a changed file, an extra file, a symlink, or (with
-`--expect-commit`) a different commit; the copy carries its own `vendor.sh`, so CI can run
-`.sast/scripts/vendor.sh --check --expect-commit <sha> .sast` without access to this repository.
-The manifest lives in the copy, so a pull request can change it together with the rules: that
-check finds accidental edits and half-updated copies. To catch a deliberate change, pin the
-commit in the workflow and require a code owner for `.sast/` and the workflow; a maintainer can
-compare the copy with this repository (`--against`). Updating a project means copying again
-from a newer commit and committing the difference.
+file. `--check` refuses a copy with a changed file, an extra file, a symlink, a different
+manifest hash (`--expect-manifest`, the content pin) or a different commit label
+(`--expect-commit`); the copy carries its own `vendor.sh`, so CI runs
+`.sast/scripts/vendor.sh --check --expect-manifest <sha256> .sast` without access to this
+repository. `sha256sum .sast/MANIFEST.sha256` gives the value for the workflow.
+
+What this does and does not prove: the manifest, VERSION and the script live in the copy, so a
+pull request can change them together with the rules. The check finds accidental edits and a
+half-updated copy, and it forces a rule change to touch the pinned hash in the workflow file,
+which is easy to see in review. It is not tamper-proof against someone who may change both:
+require a code owner for `.sast/` and the workflow. A maintainer can prove a copy with
+`--check --against /path/to/drupal-sast-rules`, which takes the expected file list and the
+contents from the source commit, not from the copy. Updating a project means copying again from
+a newer commit and committing the difference.
 
 Parse problems that cannot be fixed (a YAML file the engine does not understand, a PHP construct
 it only parses partly) are listed once in a file passed with `--known-partial FILE`, one

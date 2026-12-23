@@ -3,7 +3,8 @@
 # so the project's CI needs no access to this repository.
 #
 #   scripts/vendor.sh PROJECT_DIR/.sast            copy, write VERSION and MANIFEST.sha256
-#   scripts/vendor.sh --check [--expect-commit SHA] [--against SOURCE_CHECKOUT] PROJECT_DIR/.sast
+#   scripts/vendor.sh --check [--expect-manifest SHA256] [--expect-commit SHA]
+#                             [--against SOURCE_CHECKOUT] PROJECT_DIR/.sast
 #                                                  verify the copy (manifest, no extra files, no symlinks,
 #                                                  optionally its commit and its content against the source)
 #
@@ -18,15 +19,16 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 if [ "${1:-}" = "--check" ]; then
   shift
-  EXPECT=""; AGAINST=""
+  EXPECT=""; EXPECT_MANIFEST=""; AGAINST=""
   while [ "$#" -gt 1 ]; do
     case "$1" in
       --expect-commit) EXPECT="${2:?}"; shift 2 ;;
+      --expect-manifest) EXPECT_MANIFEST="${2:?}"; shift 2 ;;
       --against) AGAINST="${2:?}"; shift 2 ;;
       *) echo "vendor.sh: unknown option $1" >&2; exit 2 ;;
     esac
   done
-  DEST="${1:?usage: vendor.sh --check [--expect-commit SHA] [--against SOURCE_CHECKOUT] DIR}"
+  DEST="${1:?usage: vendor.sh --check [--expect-manifest SHA256] [--expect-commit SHA] [--against SOURCE_CHECKOUT] DIR}"
   fail() { echo "vendor.sh: $*" >&2; exit 1; }
   [ ! -L "$DEST" ] && [ -d "$DEST" ] || fail "$DEST is not a plain directory"
   [ -f "$DEST/MANIFEST.sha256" ] || fail "$DEST/MANIFEST.sha256 is missing"
@@ -39,18 +41,31 @@ if [ "${1:-}" = "--check" ]; then
   (cd "$DEST" && sha256sum --quiet --strict -c MANIFEST.sha256) || fail "$DEST differs from its manifest"
   COMMIT="$(sed -n 's/^commit: //p' "$DEST/VERSION")"
   [ -n "$COMMIT" ] || fail "$DEST/VERSION names no commit"
+  # VERSION is a label written by whoever made the copy; it proves nothing by itself.
   [ -z "$EXPECT" ] || [ "$COMMIT" = "$EXPECT" ] || fail "the copy is from $COMMIT, expected $EXPECT"
-  if [ -n "$AGAINST" ]; then
-    # Maintainers: compare every file with the source repository at that commit. This is the
-    # check that does not trust the copy's own manifest.
-    while read -r _ file; do
-      git -C "$AGAINST" show "$COMMIT:$file" | cmp -s - "$DEST/$file" || fail "$file differs from $COMMIT in $AGAINST"
-    done < <(grep -vE ' (README.md|VERSION)$' "$DEST/MANIFEST.sha256")
+  # The content pin: the hash of the manifest, which in turn fixes the hash of every file.
+  if [ -n "$EXPECT_MANIFEST" ]; then
+    actual="$(sha256sum "$DEST/MANIFEST.sha256" | cut -d' ' -f1)"
+    [ "$actual" = "$EXPECT_MANIFEST" ] || fail "the manifest hash is $actual, expected $EXPECT_MANIFEST"
   fi
-  # The manifest and VERSION live in the copy, so a pull request can change them together with
-  # the rules: this check finds accidental edits and a stale or half-updated copy. Pin the
-  # expected commit in the CI workflow (--expect-commit) and require a code owner for `.sast/`
-  # and the workflow to catch a deliberate change.
+  if [ -n "$AGAINST" ]; then
+    # Maintainers: compare the copy with the source repository at that commit. The expected
+    # list of files comes from the source, not from the copy's manifest, and each file's
+    # content is compared byte for byte.
+    expected="$({ git -C "$AGAINST" ls-tree --name-only "$COMMIT" rules/ | grep -E '^rules/[^/]+\.yml$'
+                  printf '%s\n' scripts/scan.sh scripts/install-opengrep.sh scripts/vendor.sh; } | sort)"
+    actual_files="$(cd "$DEST" && find rules scripts -type f | sort)"
+    [ "$expected" = "$actual_files" ] || fail "the files of the copy differ from the source at $COMMIT"
+    while read -r file; do
+      git -C "$AGAINST" show "$COMMIT:$file" | cmp -s - "$DEST/$file" || fail "$file differs from $COMMIT in $AGAINST"
+    done <<< "$expected"
+  fi
+  # The manifest, VERSION and this script live in the copy, so a pull request can change them
+  # together with the rules. This check finds accidental edits and a stale or half-updated
+  # copy. --expect-manifest pins the content in the CI workflow, so a rule change has to change
+  # two places, and the second one is in the workflow file: that is review-visible, not
+  # tamper-proof. Require a code owner for `.sast/` and the workflow, and run --against from a
+  # trusted checkout when a copy must be proven.
   echo "ok: $DEST matches $COMMIT"
   exit 0
 fi
