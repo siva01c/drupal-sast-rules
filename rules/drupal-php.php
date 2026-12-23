@@ -2,7 +2,7 @@
 
 /**
  * @file
- * Test fixture for rules/drupal.yml — run with `semgrep --test rules/`.
+ * Test fixture for rules/drupal-php.yml — run with `semgrep --test rules/`.
  *
  * Every `ruleid:` comment marks the next line as a line the rule must report,
  * every `ok:` comment marks the next line as one it must not report.
@@ -52,6 +52,11 @@ class SqlController extends ControllerBase {
   public function legacy(string $title) {
     // ruleid: drupal-sqli-concatenated-query
     return db_query('SELECT nid FROM {node_field_data} WHERE title = ' . $title);
+  }
+
+  public function ranged(string $title) {
+    // ruleid: drupal-sqli-concatenated-query
+    return $this->connection->queryRange("SELECT nid FROM {node_field_data} WHERE title = '" . $title . "'", 0, 10);
   }
 
   public function placeholder(string $title) {

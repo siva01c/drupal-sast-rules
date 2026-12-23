@@ -177,3 +177,58 @@ fixture.post_mixed_auth_csrf:
   options:
     _auth: ['key_auth', 'cookie']
   methods: [POST]
+
+# A state-changing method in lower case is the same method.
+# ruleid: drupal-route-state-changing-without-csrf
+fixture.post_lower_case:
+  path: '/fixture/lower'
+  defaults:
+    _controller: '\Drupal\fixture\Controller\SaveController::save'
+  requirements:
+    _permission: 'access content'
+  methods: [post]
+
+# ruleid: drupal-route-public-state-changing
+fixture.public_lower_case:
+  path: '/fixture/public-lower'
+  defaults:
+    _controller: '\Drupal\fixture\Controller\HookController::receive'
+  requirements:
+    _access: 'TRUE'
+    _csrf_token: 'TRUE'
+  methods: [delete]
+
+# A form route carries the form token.
+# ok: drupal-route-state-changing-without-csrf
+fixture.form_post:
+  path: '/fixture/form'
+  defaults:
+    _form: '\Drupal\fixture\Form\SettingsForm'
+  requirements:
+    _permission: 'access content'
+  methods: [GET, POST]
+
+# Access checks of core and contrib modules with their own key.
+# ok: drupal-route-without-access-check
+fixture.register_access:
+  path: '/fixture/register'
+  defaults:
+    _controller: '\Drupal\fixture\Controller\RegisterController::page'
+  requirements:
+    _access_user_register: 'TRUE'
+
+# ok: drupal-route-without-access-check
+fixture.contrib_access:
+  path: '/fixture/group/{group}'
+  defaults:
+    _controller: '\Drupal\fixture\Controller\GroupController::page'
+  requirements:
+    _group_permission: 'view group'
+
+# ruleid: drupal-route-without-access-check
+fixture.only_format:
+  path: '/fixture/format'
+  defaults:
+    _controller: '\Drupal\fixture\Controller\FormatController::page'
+  requirements:
+    _format: 'json'

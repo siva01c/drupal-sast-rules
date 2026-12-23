@@ -19,7 +19,7 @@ rules:
       (migrations, cron, batch) with a comment saying so.
     metadata:
       category: security
-      asvs: ["V8.2.1"]
+      asvs: ["V8.2.2"]
       cwe: ["CWE-285: Improper Authorization"]
       owasp: ["A01:2021 - Broken Access Control"]
       confidence: MEDIUM
@@ -45,7 +45,7 @@ rules:
       or use JSON or Drupal's Json::decode() for data that crosses a trust boundary.
     metadata:
       category: security
-      asvs: ["V1.5.1"]
+      asvs: ["V1.5.2"]
       cwe: ["CWE-502: Deserialization of Untrusted Data"]
       owasp: ["A08:2021 - Software and Data Integrity Failures"]
       confidence: MEDIUM
@@ -65,7 +65,8 @@ rules:
     languages: [php]
     severity: WARNING
     message: >-
-      The exception message is returned to the client. It can hold SQL, file paths, service
+      The exception message is returned to the client (in a response or as a message on the
+      page). It can hold SQL, file paths, service
       names or credentials. Log the exception with the logger and return a generic message.
     metadata:
       category: security
@@ -77,16 +78,26 @@ rules:
         True positive when the response goes to an anonymous or low-privilege user. False
         positive when the exception is a validation error the code created itself with a
         message meant for the user (an exception class of your own, or an
-        InvalidArgumentException with a fixed text).
+        InvalidArgumentException with a fixed text). A message that is first stored in a
+        variable and returned later is not detected.
       references:
         - https://www.drupal.org/docs/develop/security/information-disclosure-in-error-messages-not-a-weakness-path-disclosure-sql
     patterns:
-      - pattern-inside: |
-          try { ... } catch ($TYPE $E) { ... }
+      - pattern-either:
+          - pattern-inside: |
+              try { ... } catch ($TYPE $E) { ... }
+          # A `finally` block makes it a different statement for the engine.
+          - pattern-inside: |
+              try { ... } catch ($TYPE $E) { ... } finally { ... }
       - pattern-either:
           - pattern: new JsonResponse(<... $E->getMessage() ...>, ...)
           - pattern: new CacheableJsonResponse(<... $E->getMessage() ...>, ...)
           - pattern: new Response(<... $E->getMessage() ...>, ...)
+          # The messenger prints it on the next page the user sees.
+          - pattern: $MESSENGER->addError(<... $E->getMessage() ...>, ...)
+          - pattern: $MESSENGER->addWarning(<... $E->getMessage() ...>, ...)
+          - pattern: $MESSENGER->addStatus(<... $E->getMessage() ...>, ...)
+          - pattern: $MESSENGER->addMessage(<... $E->getMessage() ...>, ...)
 
   - id: drupal-translation-string-built-at-runtime
     languages: [php]
@@ -164,8 +175,9 @@ rules:
       confidence: MEDIUM
       triage: >-
         True positive when any variable part can come from a request, a field or config
-        users edit. False positive when every part is escaped with escapeshellarg() or comes
-        from a constant. A command that is only a constant string is not reported.
+        users edit. False positive when every variable holds a constant. A command that is
+        only a constant string, or whose every variable is wrapped in escapeshellarg(), is
+        not reported.
       references:
         - https://symfony.com/doc/current/components/process.html
     patterns:
@@ -177,9 +189,13 @@ rules:
           - pattern: popen($CMD, ...)
           - pattern: proc_open($CMD, ...)
           - pattern: Process::fromShellCommandline($CMD, ...)
-      - metavariable-regex:
+      # A variable that is not an argument of escapeshellarg(). escapeshellcmd() does not
+      # count: it does not stop a value from adding arguments.
+      - metavariable-pattern:
           metavariable: $CMD
-          regex: '(?s).*\$.*'
+          patterns:
+            - pattern-regex: '\$[A-Za-z_]'
+            - pattern-not-inside: escapeshellarg(...)
 
   - id: drupal-eval
     languages: [php]
@@ -189,7 +205,7 @@ rules:
       Drupal there is almost no case where it is needed.
     metadata:
       category: security
-      asvs: ["V1.2.4"]
+      asvs: ["V1.3.2"]
       cwe: ["CWE-95: Improper Neutralization of Directives in Dynamically Evaluated Code"]
       owasp: ["A03:2021 - Injection"]
       confidence: HIGH

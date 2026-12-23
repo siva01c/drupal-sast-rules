@@ -148,4 +148,40 @@ class HardeningFixture {
     $e = $this->cache->get($key);
   }
 
+
+  public function respondMore() {
+    try {
+      $this->service->run();
+    }
+    catch (\Exception $e) {
+      // ruleid: drupal-exception-message-in-response
+      return new JsonResponse(['error' => $e->getMessage()], 500);
+    }
+    finally {
+      $this->service->close();
+    }
+    try {
+      $this->service->run();
+    }
+    catch (\InvalidArgumentException $e) {
+      // ok: drupal-exception-message-in-response
+      $this->messenger()->addError($this->t('The value is not valid.'));
+    }
+    catch (\Exception $e) {
+      // ruleid: drupal-exception-message-in-response
+      $this->messenger()->addError($e->getMessage());
+    }
+  }
+
+  public function shellEscaped($file, $dir) {
+    // ok: drupal-shell-command-with-variable
+    exec('convert ' . escapeshellarg($file) . ' out.png');
+    // ok: drupal-shell-command-with-variable
+    $out = shell_exec('ls ' . escapeshellarg($dir) . ' ' . escapeshellarg($file));
+    // ruleid: drupal-shell-command-with-variable
+    exec('convert ' . escapeshellarg($file) . ' ' . $dir);
+    // ruleid: drupal-shell-command-with-variable
+    exec(escapeshellcmd('convert ' . $file));
+  }
+
 }

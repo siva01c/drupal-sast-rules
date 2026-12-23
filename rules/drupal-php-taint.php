@@ -97,4 +97,52 @@ class TaintFixture {
     $c = file_get_contents('/var/data/fixed.txt');
   }
 
+
+  public function moreSources(Request $request) {
+    // ruleid: drupal-sqli-from-request
+    $this->database->query("SELECT 1 FROM {t} WHERE a = '" . $request->get('a') . "'");
+    $all = $request->query->all();
+    // ruleid: drupal-sqli-from-request
+    $this->database->query("SELECT 1 FROM {t} WHERE a = '" . $all['a'] . "'");
+    $agent = $_SERVER['HTTP_USER_AGENT'];
+    // ruleid: drupal-sqli-from-request
+    $this->database->query("SELECT 1 FROM {t} WHERE a = '" . $agent . "'");
+    // ruleid: drupal-sqli-from-request
+    $this->database->query("SELECT 1 FROM {t} WHERE a = '" . \Drupal::request()->get('a') . "'");
+    // ruleid: drupal-sqli-from-request
+    $this->database->queryRange("SELECT 1 FROM {t} WHERE a = '" . $request->query->get('a') . "'", 0, 1);
+    // ok: drupal-sqli-from-request
+    $this->database->query("SELECT 1 FROM {t} WHERE a = '" . $this->config->get('a') . "'");
+    // ok: drupal-sqli-from-request
+    $this->database->query("SELECT 1 FROM {t} WHERE a = '" . $this->cache->get('a') . "'");
+    // ok: drupal-sqli-from-request
+    $this->database->query("SELECT 1 FROM {t} WHERE a = '" . $_SERVER['REQUEST_TIME'] . "'");
+    // ok: drupal-path-traversal-from-request
+    $a = file_get_contents($_SERVER['DOCUMENT_ROOT'] . '/robots.txt');
+    // ruleid: drupal-path-traversal-from-request
+    return new BinaryFileResponse('/var/data/' . $request->query->get('file'));
+  }
+
+  public function moreMarkup(Request $request) {
+    $term = $request->query->get('q');
+    // ok: drupal-xss-markup-from-request
+    $a = ['#markup' => t('Results for @term', ['@term' => $term])];
+    // ok: drupal-xss-markup-from-request
+    $b = ['#markup' => new TranslatableMarkup('Results for @term', ['@term' => $term])];
+    // ok: drupal-xss-markup-from-request
+    $c = ['#markup' => $this->formatPlural(2, 'One result for @term', '@count results for @term', ['@term' => $term])];
+    // ok: drupal-xss-markup-from-request
+    $d = ['#markup' => \Drupal\Component\Utility\Html::escape($term)];
+    // ok: drupal-xss-markup-from-request
+    $e = ['#markup' => \Drupal\Component\Utility\Xss::filter($term)];
+    // ruleid: drupal-xss-markup-from-request, drupal-translation-string-from-request
+    $f = ['#markup' => t('<b>' . $term . '</b>')];
+    // ruleid: drupal-xss-markup-from-request
+    $g = ['#prefix' => '<div class="' . $term . '">', '#suffix' => '</div>'];
+    // ruleid: drupal-xss-markup-from-request
+    $h = ['#children' => $term];
+    // ok: drupal-xss-markup-from-request
+    $i = ['#prefix' => '<div class="' . Html::escape($term) . '">'];
+  }
+
 }

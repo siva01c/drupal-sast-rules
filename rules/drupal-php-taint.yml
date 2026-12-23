@@ -3,6 +3,12 @@
 # are the same in every rule; they are repeated because YAML anchors do not survive a
 # merge of rule files.
 #
+# Sources are what the request object and the superglobals hand out. An argument of a
+# controller method that Drupal fills from a route parameter (`/item/{slug}`) is input too,
+# but nothing in the code marks it, so it is not a source here.
+# The request URI itself (getRequestUri(), getPathInfo()) is not a source either: code that
+# redirects or routes by its own path would be reported on every line.
+#
 # Taint tracking follows assignments and function arguments inside one function. It does not
 # follow data across methods or files: input read in a controller and passed to a service is
 # not followed into the service (run with `--enable-interfile` on Opengrep for that, rules
@@ -26,7 +32,7 @@ rules:
       `UrlHelper::isExternal()` and an allow-list of hosts before using it.
     metadata:
       category: security
-      asvs: ["V5.1.5"]
+      asvs: ["V3.7.2"]
       cwe: ["CWE-601: URL Redirection to Untrusted Site ('Open Redirect')"]
       owasp: ["A01:2021 - Broken Access Control"]
       confidence: MEDIUM
@@ -46,6 +52,20 @@ rules:
       - pattern: $REQUEST->cookies->get(...)
       - pattern: $REQUEST->headers->get(...)
       - pattern: $REQUEST->getContent()
+      - pattern: $REQUEST->query->all(...)
+      - pattern: $REQUEST->request->all(...)
+      # $request->get('x'): only when the receiver is a request, not config, a cache or an entity.
+      - patterns:
+          - pattern: $REQUEST->get(...)
+          - metavariable-regex:
+              metavariable: $REQUEST
+              regex: '(?i).*request(\(\))?$'
+      # Only the entries of $_SERVER a client controls (headers, the URI); DOCUMENT_ROOT is not input.
+      - patterns:
+          - pattern: $_SERVER[$KEY]
+          - metavariable-regex:
+              metavariable: $KEY
+              regex: '(?i)^[''"](HTTP_.*|REQUEST_URI|QUERY_STRING|PATH_INFO|PHP_SELF|PHP_AUTH_.*)[''"]$'
     pattern-sinks:
       - patterns:
           - pattern: new TrustedRedirectResponse($URL, ...)
@@ -59,11 +79,11 @@ rules:
       taint_assume_safe_indexes: true
     severity: ERROR
     message: >-
-      A request parameter reaches raw SQL (query(), where(), addExpression()). Use
+      A request parameter reaches raw SQL (query(), queryRange(), where(), addExpression()). Use
       placeholders with an arguments array, or the condition() method of the query builder.
     metadata:
       category: security
-      asvs: ["V1.1.4"]
+      asvs: ["V1.2.4"]
       cwe: ["CWE-89: Improper Neutralization of Special Elements used in an SQL Command"]
       owasp: ["A03:2021 - Injection"]
       confidence: HIGH
@@ -84,6 +104,20 @@ rules:
       - pattern: $REQUEST->cookies->get(...)
       - pattern: $REQUEST->headers->get(...)
       - pattern: $REQUEST->getContent()
+      - pattern: $REQUEST->query->all(...)
+      - pattern: $REQUEST->request->all(...)
+      # $request->get('x'): only when the receiver is a request, not config, a cache or an entity.
+      - patterns:
+          - pattern: $REQUEST->get(...)
+          - metavariable-regex:
+              metavariable: $REQUEST
+              regex: '(?i).*request(\(\))?$'
+      # Only the entries of $_SERVER a client controls (headers, the URI); DOCUMENT_ROOT is not input.
+      - patterns:
+          - pattern: $_SERVER[$KEY]
+          - metavariable-regex:
+              metavariable: $KEY
+              regex: '(?i)^[''"](HTTP_.*|REQUEST_URI|QUERY_STRING|PATH_INFO|PHP_SELF|PHP_AUTH_.*)[''"]$'
     pattern-sanitizers:
       - pattern: (int) $X
       - pattern: intval(...)
@@ -94,6 +128,8 @@ rules:
           - pattern-either:
               - pattern: $DB->query($SQL, ...)
               - pattern: db_query($SQL, ...)
+              - pattern: $DB->queryRange($SQL, ...)
+              - pattern: $DB->queryTemporary($SQL, ...)
               - pattern: $QUERY->where($SQL, ...)
               - pattern: $QUERY->addExpression($SQL, ...)
           - focus-metavariable: $SQL
@@ -132,6 +168,20 @@ rules:
       - pattern: $REQUEST->cookies->get(...)
       - pattern: $REQUEST->headers->get(...)
       - pattern: $REQUEST->getContent()
+      - pattern: $REQUEST->query->all(...)
+      - pattern: $REQUEST->request->all(...)
+      # $request->get('x'): only when the receiver is a request, not config, a cache or an entity.
+      - patterns:
+          - pattern: $REQUEST->get(...)
+          - metavariable-regex:
+              metavariable: $REQUEST
+              regex: '(?i).*request(\(\))?$'
+      # Only the entries of $_SERVER a client controls (headers, the URI); DOCUMENT_ROOT is not input.
+      - patterns:
+          - pattern: $_SERVER[$KEY]
+          - metavariable-regex:
+              metavariable: $KEY
+              regex: '(?i)^[''"](HTTP_.*|REQUEST_URI|QUERY_STRING|PATH_INFO|PHP_SELF|PHP_AUTH_.*)[''"]$'
     # Encoding a value keeps it inside the query or path of a URL with a fixed host.
     pattern-sanitizers:
       - pattern: rawurlencode(...)
@@ -171,15 +221,17 @@ rules:
       taint_assume_safe_indexes: true
     severity: ERROR
     message: >-
-      A request parameter is placed in `#markup`, which is printed as HTML. Use
-      `#plain_text`, a `t()` string with an `@` placeholder, or filter it with Xss::filter()
-      or Html::escape().
+      A request parameter is placed in `#markup`, `#prefix`, `#suffix` or `#children` of a
+      render array. `#markup`, `#prefix` and `#suffix` pass only the admin XSS filter, which
+      removes scripts but keeps most HTML (links, forms, images): the visitor's input becomes
+      markup on your page. `#children` is not filtered at all. Use `#plain_text`, a `t()`
+      string with an `@` placeholder, or filter it with Xss::filter() or Html::escape().
     metadata:
       category: security
-      asvs: ["V1.1.1", "V1.2.1"]
+      asvs: ["V1.2.1"]
       cwe: ["CWE-79: Improper Neutralization of Input During Web Page Generation"]
       owasp: ["A03:2021 - Injection"]
-      confidence: HIGH
+      confidence: MEDIUM
       triage: >-
         True positive when the value reaches the page unfiltered. False positive when the
         value is validated by a strict check the rule cannot see (an integer cast, an
@@ -196,6 +248,20 @@ rules:
       - pattern: $REQUEST->cookies->get(...)
       - pattern: $REQUEST->headers->get(...)
       - pattern: $REQUEST->getContent()
+      - pattern: $REQUEST->query->all(...)
+      - pattern: $REQUEST->request->all(...)
+      # $request->get('x'): only when the receiver is a request, not config, a cache or an entity.
+      - patterns:
+          - pattern: $REQUEST->get(...)
+          - metavariable-regex:
+              metavariable: $REQUEST
+              regex: '(?i).*request(\(\))?$'
+      # Only the entries of $_SERVER a client controls (headers, the URI); DOCUMENT_ROOT is not input.
+      - patterns:
+          - pattern: $_SERVER[$KEY]
+          - metavariable-regex:
+              metavariable: $KEY
+              regex: '(?i)^[''"](HTTP_.*|REQUEST_URI|QUERY_STRING|PATH_INFO|PHP_SELF|PHP_AUTH_.*)[''"]$'
     pattern-sanitizers:
       - pattern: Xss::filter(...)
       - pattern: Xss::filterAdmin(...)
@@ -208,9 +274,22 @@ rules:
       # reported by drupal-translation-string-from-request.
       - pattern: $THIS->t('...', ...)
       - pattern: $THIS->t("...", ...)
+      - pattern: t('...', ...)
+      - pattern: t("...", ...)
+      - pattern: new TranslatableMarkup('...', ...)
+      - pattern: new TranslatableMarkup("...", ...)
+      - pattern: $THIS->formatPlural($COUNT, '...', '...', ...)
+      # The fully-qualified class name is a different expression for the engine.
+      - pattern: \Drupal\Component\Utility\Xss::filter(...)
+      - pattern: \Drupal\Component\Utility\Xss::filterAdmin(...)
+      - pattern: \Drupal\Component\Utility\Html::escape(...)
     pattern-sinks:
       - patterns:
-          - pattern: "[..., '#markup' => $VALUE, ...]"
+          - pattern-either:
+              - pattern: "[..., '#markup' => $VALUE, ...]"
+              - pattern: "[..., '#prefix' => $VALUE, ...]"
+              - pattern: "[..., '#suffix' => $VALUE, ...]"
+              - pattern: "[..., '#children' => $VALUE, ...]"
           - focus-metavariable: $VALUE
 
   - id: drupal-path-traversal-from-request
@@ -226,7 +305,7 @@ rules:
       is inside the directory with realpath() and a prefix check.
     metadata:
       category: security
-      asvs: ["V5.4.1"]
+      asvs: ["V5.3.2"]
       cwe: ["CWE-22: Improper Limitation of a Pathname to a Restricted Directory"]
       owasp: ["A01:2021 - Broken Access Control"]
       confidence: MEDIUM
@@ -246,6 +325,20 @@ rules:
       - pattern: $REQUEST->cookies->get(...)
       - pattern: $REQUEST->headers->get(...)
       - pattern: $REQUEST->getContent()
+      - pattern: $REQUEST->query->all(...)
+      - pattern: $REQUEST->request->all(...)
+      # $request->get('x'): only when the receiver is a request, not config, a cache or an entity.
+      - patterns:
+          - pattern: $REQUEST->get(...)
+          - metavariable-regex:
+              metavariable: $REQUEST
+              regex: '(?i).*request(\(\))?$'
+      # Only the entries of $_SERVER a client controls (headers, the URI); DOCUMENT_ROOT is not input.
+      - patterns:
+          - pattern: $_SERVER[$KEY]
+          - metavariable-regex:
+              metavariable: $KEY
+              regex: '(?i)^[''"](HTTP_.*|REQUEST_URI|QUERY_STRING|PATH_INFO|PHP_SELF|PHP_AUTH_.*)[''"]$'
     pattern-sanitizers:
       - pattern: basename(...)
       - pattern: (int) $X
@@ -259,6 +352,7 @@ rules:
               - pattern: fopen($PATH, ...)
               - pattern: unlink($PATH)
               - pattern: copy($PATH, ...)
+              - pattern: new BinaryFileResponse($PATH, ...)
               - pattern: include $PATH
               - pattern: include_once $PATH
               - pattern: require $PATH
@@ -279,7 +373,7 @@ rules:
       `$this->t('Results for @term', ['@term' => $term])`.
     metadata:
       category: security
-      asvs: ["V1.1.1", "V1.2.1"]
+      asvs: ["V1.2.1"]
       cwe: ["CWE-79: Improper Neutralization of Input During Web Page Generation"]
       owasp: ["A03:2021 - Injection"]
       confidence: HIGH
@@ -298,10 +392,25 @@ rules:
       - pattern: $REQUEST->cookies->get(...)
       - pattern: $REQUEST->headers->get(...)
       - pattern: $REQUEST->getContent()
+      - pattern: $REQUEST->query->all(...)
+      - pattern: $REQUEST->request->all(...)
+      # $request->get('x'): only when the receiver is a request, not config, a cache or an entity.
+      - patterns:
+          - pattern: $REQUEST->get(...)
+          - metavariable-regex:
+              metavariable: $REQUEST
+              regex: '(?i).*request(\(\))?$'
+      # Only the entries of $_SERVER a client controls (headers, the URI); DOCUMENT_ROOT is not input.
+      - patterns:
+          - pattern: $_SERVER[$KEY]
+          - metavariable-regex:
+              metavariable: $KEY
+              regex: '(?i)^[''"](HTTP_.*|REQUEST_URI|QUERY_STRING|PATH_INFO|PHP_SELF|PHP_AUTH_.*)[''"]$'
     pattern-sanitizers:
       - pattern: (int) $X
       - pattern: intval(...)
       - pattern: Html::escape(...)
+      - pattern: \Drupal\Component\Utility\Html::escape(...)
       - pattern: htmlspecialchars(...)
     pattern-sinks:
       - patterns:
