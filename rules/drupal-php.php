@@ -136,9 +136,13 @@ function fixture_superglobals(Request $request) {
   $body = $_POST['body'];
   // ruleid: drupal-superglobal-access
   $all = $_REQUEST;
+  // ruleid: drupal-superglobal-access
+  $host = $_SERVER['HTTP_HOST'];
   // ok: drupal-superglobal-access
   $id = $request->query->get('id');
-  return [$id, $body, $all];
+  // ok: drupal-superglobal-access
+  $agent = $request->headers->get('User-Agent');
+  return [$id, $body, $all, $host, $agent];
 }
 
 /**
