@@ -215,6 +215,27 @@ class TaintFormFixture {
     $this->database->query("SELECT 1 FROM {t} WHERE a = '" . $form_state->getFormObject()->getEntity()->get('a')->getValue() . "'");
   }
 
+  // An entity loaded by an id from the input carries database values, not the input.
+  public function loadedEntity(array &$form, FormStateInterface $form_state, Request $request) {
+    $fid = $form_state->getValue(['icon_file', '0']);
+    if ($file = $this->entityTypeManager->getStorage('file')->load($fid)) {
+      // ok: drupal-path-traversal-from-request
+      $icon = file_get_contents($file->getFileUri());
+    }
+    $nodes = $this->entityTypeManager->getStorage('node')->loadMultiple($form_state->getValue('nids'));
+    // ok: drupal-sqli-from-request
+    $this->database->query("SELECT 1 FROM {t} WHERE a = '" . reset($nodes)->id() . "'");
+    $media = Media::load($request->query->get('mid'));
+    // ok: drupal-ssrf-from-request
+    $this->httpClient->get($media->field_url->value);
+    // The id itself is still input.
+    // ruleid: drupal-path-traversal-from-request
+    readfile('/var/data/' . $fid);
+    $term = \Drupal\taxonomy\Entity\Term::load($request->query->get('tid'));
+    // ok: drupal-open-redirect-from-request
+    return new TrustedRedirectResponse($term->field_link->uri);
+  }
+
   // getValue() of a field item, typed data or a config object is not form input.
   public function notAFormState($entity, $item) {
     // ok: drupal-sqli-from-request

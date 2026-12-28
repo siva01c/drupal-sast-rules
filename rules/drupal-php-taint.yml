@@ -84,6 +84,15 @@ rules:
           - metavariable-regex:
               metavariable: $FORM_STATE
               regex: '(?s)^.*((\$|_|->|[Ss]ub)[Ff]orm_?[Ss]tate|[a-z0-9]FormState)(\(\))?(\s*->\s*cleanValues\(\))?$'
+    pattern-sanitizers:
+      # An entity loaded by an id from the input: its fields come from the database, not from
+      # the request (a field a user filled in earlier is stored input, which the pattern rules
+      # such as #markup with a variable still see).
+      - pattern: $STORAGE->load(...)
+      - pattern: $STORAGE->loadMultiple(...)
+      - pattern: $STORAGE->loadByProperties(...)
+      - pattern: $CLASS::load(...)
+      - pattern: $CLASS::loadMultiple(...)
     pattern-sinks:
       - patterns:
           - pattern: new TrustedRedirectResponse($URL, ...)
@@ -151,6 +160,14 @@ rules:
               metavariable: $FORM_STATE
               regex: '(?s)^.*((\$|_|->|[Ss]ub)[Ff]orm_?[Ss]tate|[a-z0-9]FormState)(\(\))?(\s*->\s*cleanValues\(\))?$'
     pattern-sanitizers:
+      # An entity loaded by an id from the input: its fields come from the database, not from
+      # the request (a field a user filled in earlier is stored input, which the pattern rules
+      # such as #markup with a variable still see).
+      - pattern: $STORAGE->load(...)
+      - pattern: $STORAGE->loadMultiple(...)
+      - pattern: $STORAGE->loadByProperties(...)
+      - pattern: $CLASS::load(...)
+      - pattern: $CLASS::loadMultiple(...)
       - pattern: (int) $X
       - pattern: intval(...)
       - pattern: $DB->escapeField(...)
@@ -230,6 +247,14 @@ rules:
               regex: '(?s)^.*((\$|_|->|[Ss]ub)[Ff]orm_?[Ss]tate|[a-z0-9]FormState)(\(\))?(\s*->\s*cleanValues\(\))?$'
     # Encoding a value keeps it inside the query or path of a URL with a fixed host.
     pattern-sanitizers:
+      # An entity loaded by an id from the input: its fields come from the database, not from
+      # the request (a field a user filled in earlier is stored input, which the pattern rules
+      # such as #markup with a variable still see).
+      - pattern: $STORAGE->load(...)
+      - pattern: $STORAGE->loadMultiple(...)
+      - pattern: $STORAGE->loadByProperties(...)
+      - pattern: $CLASS::load(...)
+      - pattern: $CLASS::loadMultiple(...)
       - pattern: rawurlencode(...)
       - pattern: urlencode(...)
       - pattern: http_build_query(...)
@@ -323,6 +348,14 @@ rules:
               metavariable: $FORM_STATE
               regex: '(?s)^.*((\$|_|->|[Ss]ub)[Ff]orm_?[Ss]tate|[a-z0-9]FormState)(\(\))?(\s*->\s*cleanValues\(\))?$'
     pattern-sanitizers:
+      # An entity loaded by an id from the input: its fields come from the database, not from
+      # the request (a field a user filled in earlier is stored input, which the pattern rules
+      # such as #markup with a variable still see).
+      - pattern: $STORAGE->load(...)
+      - pattern: $STORAGE->loadMultiple(...)
+      - pattern: $STORAGE->loadByProperties(...)
+      - pattern: $CLASS::load(...)
+      - pattern: $CLASS::loadMultiple(...)
       - pattern: Xss::filter(...)
       - pattern: Xss::filterAdmin(...)
       - pattern: Html::escape(...)
@@ -414,6 +447,14 @@ rules:
               metavariable: $FORM_STATE
               regex: '(?s)^.*((\$|_|->|[Ss]ub)[Ff]orm_?[Ss]tate|[a-z0-9]FormState)(\(\))?(\s*->\s*cleanValues\(\))?$'
     pattern-sanitizers:
+      # An entity loaded by an id from the input: its fields come from the database, not from
+      # the request (a field a user filled in earlier is stored input, which the pattern rules
+      # such as #markup with a variable still see).
+      - pattern: $STORAGE->load(...)
+      - pattern: $STORAGE->loadMultiple(...)
+      - pattern: $STORAGE->loadByProperties(...)
+      - pattern: $CLASS::load(...)
+      - pattern: $CLASS::loadMultiple(...)
       - pattern: basename(...)
       - pattern: (int) $X
       - pattern: intval(...)
@@ -495,6 +536,14 @@ rules:
               metavariable: $FORM_STATE
               regex: '(?s)^.*((\$|_|->|[Ss]ub)[Ff]orm_?[Ss]tate|[a-z0-9]FormState)(\(\))?(\s*->\s*cleanValues\(\))?$'
     pattern-sanitizers:
+      # An entity loaded by an id from the input: its fields come from the database, not from
+      # the request (a field a user filled in earlier is stored input, which the pattern rules
+      # such as #markup with a variable still see).
+      - pattern: $STORAGE->load(...)
+      - pattern: $STORAGE->loadMultiple(...)
+      - pattern: $STORAGE->loadByProperties(...)
+      - pattern: $CLASS::load(...)
+      - pattern: $CLASS::loadMultiple(...)
       - pattern: (int) $X
       - pattern: intval(...)
       - pattern: Html::escape(...)
