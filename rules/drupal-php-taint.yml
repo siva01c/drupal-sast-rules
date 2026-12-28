@@ -18,7 +18,8 @@
 # not followed into the service (run with `--enable-interfile` on Opengrep for that, rules
 # need `interfile: true`; not enabled here).
 #
-# Tests: rules/drupal-php-taint.php holds `ruleid:` / `ok:` fixtures.
+# Tests: rules/drupal-php-taint.php and rules/drupal-php-taint.php8.php hold `ruleid:` / `ok:`
+# fixtures (the second with upper-case TRUE / FALSE and `match`, see README).
 #   semgrep --test rules/
 
 rules:
@@ -118,8 +119,15 @@ rules:
       taint_assume_safe_indexes: true
     severity: ERROR
     message: >-
-      User input (a request parameter or a submitted form value) reaches raw SQL (query(), queryRange(), where(), addExpression()). Use
-      placeholders with an arguments array, or the condition() method of the query builder.
+      User input (a request parameter or a submitted form value) reaches raw SQL (query(), queryRange(), where(), having(),
+      addExpression()), the operator of condition() / havingCondition() / conditionAggregate(), or the
+      function of an aggregate entity query (conditionAggregate(), aggregate(), sortAggregate(), ...).
+      Use placeholders with an arguments array, or condition() with the value as its
+      second argument. Core writes the condition() operator into the SQL as it is: it refuses only `UNION` and the
+      characters `[-'"();`, so an operator such as `= 1 OR pass LIKE` widens or inverts the condition;
+      an aggregate entity query writes its function (and the conditionAggregate() operator) into the SQL
+      without any check.
+      Pick the operator from a fixed list with a `match` / `switch` that returns constants.
     metadata:
       category: security
       asvs: ["V1.2.4"]
@@ -130,12 +138,26 @@ rules:
         True positive when the value is part of the SQL string. False positive when it only
         appears in the placeholder arguments, which the rule does not report because the
         sink is the first argument.
+        The condition() operator (third argument) is reported on database queries and on
+        entity queries alike: an entity query passes an operator it does not know to the
+        database condition unchanged. A configuration entity query
+        (`$storage->getQuery()` of a config entity type) throws on an unknown operator and
+        is a false positive, but looks the same in the code.
+        A value checked against a fixed list before it is used is still reported: an
+        allow-list check is a guard, not a transformation, and a guard sanitizer would
+        also clear a deny-list, an ignored result or the failing branch. A strict
+        `in_array($op, [...], TRUE)` against an array literal or a class constant whose
+        failure stops the code (return, throw, a constant instead) is a false positive:
+        dismiss it, or add the project's own guard as a sanitizer in a project copy.
+        Nothing to dismiss when the value is replaced: a `match` or `switch` that returns
+        constant operators, or a lookup `$map[$op] ?? '='`, is not reported.
         For a form value, check the element and how it is read: getValue() and getValues()
         of a `select`, `radios` or `checkboxes` element are limited to its #options by the
         Form API (not when the element sets #validated), a text value is not, and
         getUserInput() is raw input for every element.
       references:
         - https://www.drupal.org/docs/drupal-apis/database-api/static-queries
+        - https://api.drupal.org/api/drupal/core%21lib%21Drupal%21Core%21Database%21Query%21ConditionInterface.php/function/ConditionInterface%3A%3Acondition/10
         - https://api.drupal.org/api/drupal/core%21lib%21Drupal%21Core%21Database%21database.api.php/group/database/main
     pattern-sources:
       - pattern: $_GET[...]
@@ -204,8 +226,152 @@ rules:
               - pattern: $DB->queryRange($SQL, ...)
               - pattern: $DB->queryTemporary($SQL, ...)
               - pattern: $QUERY->where($SQL, ...)
+              - pattern: $QUERY->having($SQL, ...)
               - pattern: $QUERY->addExpression($SQL, ...)
           - focus-metavariable: $SQL
+      # The operator of condition() and havingCondition(): core refuses only UNION and
+      # [-'"();] and writes any other operator into the SQL verbatim (upper-cased). The
+      # trailing ... is the langcode of an entity query condition.
+      - patterns:
+          - pattern-either:
+              - pattern: $QUERY->condition($FIELD, $VALUE, $OP, ...)
+              - pattern: $QUERY->havingCondition($FIELD, $VALUE, $OP, ...)
+          - focus-metavariable: $OP
+      # An aggregate entity query writes the aggregate function as it is: into a having()
+      # snippet for conditionAggregate() / existsAggregate() / notExistsAggregate(), into an
+      # addExpression() for aggregate() / sortAggregate(). The operator of conditionAggregate()
+      # goes into the having() snippet too, without even the character check of condition().
+      - patterns:
+          - pattern-either:
+              - pattern: $QUERY->conditionAggregate($FIELD, $FUNC, ...)
+              - pattern: $QUERY->existsAggregate($FIELD, $FUNC, ...)
+              - pattern: $QUERY->notExistsAggregate($FIELD, $FUNC, ...)
+              - pattern: $QUERY->aggregate($FIELD, $FUNC, ...)
+              - pattern: $QUERY->sortAggregate($FIELD, $FUNC, ...)
+          - focus-metavariable: $FUNC
+      - patterns:
+          - pattern: $QUERY->conditionAggregate($FIELD, $FUNC, $VALUE, $OP, ...)
+          - focus-metavariable: $OP
+
+  - id: drupal-query-identifier-from-request
+    languages: [php]
+    mode: taint
+    options:
+      # $map[$tainted_key] reads a value from the map, not the key: do not carry taint through an index.
+      taint_assume_safe_indexes: true
+    severity: INFO
+    message: >-
+      User input (a request parameter or a submitted form value) chooses the field of condition(),
+      havingCondition(), conditionAggregate() or aggregate(), or the sort field of orderBy(), sort()
+      or sortAggregate(). This is not
+      SQL injection: core escapes the name (a database query keeps only `[A-Za-z0-9_.]`, an entity
+      query accepts only a field of the entity type). The risk is the choice of column: whoever can filter or sort by any column can read a column the page does not show, one
+      comparison at a time, for example by sorting users by the password-hash column, or an entity query by
+      `uid.entity.pass`. Map the input to a fixed list of fields.
+    metadata:
+      category: security
+      asvs: ["V8.2.3"]
+      cwe: ["CWE-639: Authorization Bypass Through User-Controlled Key"]
+      owasp: ["A01:2021 - Broken Access Control"]
+      confidence: LOW
+      triage: >-
+        An audit rule: it reports every query whose field or sort field comes from input.
+        True positive when the caller can name a column or field that they should not see
+        (a password hash, a token, an e-mail address, an unpublished flag, a field of a
+        referenced entity) and the order or the number of results tells them something
+        about its value. False positive when the input can only name columns that the page
+        shows anyway, or when the value is checked against a fixed list in a way the rule
+        does not recognise. Not reported: a `match`, a `switch` or a `$map[$key]` lookup
+        that returns constant names. A strict `in_array($field, [...], TRUE)` guard is
+        still reported (see drupal-sqli-from-request): dismiss it when the list is fixed.
+        The sort direction is not reported: core maps every value other than DESC to ASC.
+        Header-based sorting
+        (`->extend(TableSortExtender::class)->orderByHeader($header)`) takes the sort field
+        from the table header, not from the request, and is not reported. An operator
+        from input (condition(), havingCondition(), conditionAggregate()) and the function
+        of an aggregate query are SQL injection and are reported by
+        drupal-sqli-from-request.
+        For a form value, check the element and how it is read: getValue() and getValues()
+        of a `select`, `radios` or `checkboxes` element are limited to its #options by the
+        Form API (not when the element sets #validated), a text value is not, and
+        getUserInput() is raw input for every element.
+      references:
+        - https://api.drupal.org/api/drupal/core%21lib%21Drupal%21Core%21Database%21Query%21ConditionInterface.php/function/ConditionInterface%3A%3Acondition/10
+        - https://api.drupal.org/api/drupal/core%21lib%21Drupal%21Core%21Database%21Query%21SelectInterface.php/function/SelectInterface%3A%3AorderBy/10
+        - https://cwe.mitre.org/data/definitions/639.html
+    pattern-sources:
+      - pattern: $_GET[...]
+      - pattern: $_POST[...]
+      - pattern: $_REQUEST[...]
+      - pattern: $_COOKIE[...]
+      - pattern: $REQUEST->query->get(...)
+      - pattern: $REQUEST->request->get(...)
+      - pattern: $REQUEST->cookies->get(...)
+      - pattern: $REQUEST->headers->get(...)
+      - pattern: $REQUEST->getContent()
+      - pattern: $REQUEST->query->all(...)
+      - pattern: $REQUEST->request->all(...)
+      # $request->get('x'): only when the receiver is a request, not config, a cache or an entity.
+      - patterns:
+          - pattern: $REQUEST->get(...)
+          - metavariable-regex:
+              metavariable: $REQUEST
+              regex: '(?i).*request(\(\))?$'
+      # Only the entries of $_SERVER a client controls (headers, the URI); DOCUMENT_ROOT is not input.
+      - patterns:
+          - pattern: $_SERVER[$KEY]
+          - metavariable-regex:
+              metavariable: $KEY
+              regex: '(?i)^[''"](HTTP_.*|REQUEST_URI|QUERY_STRING|PATH_INFO|PHP_SELF|PHP_AUTH_.*)[''"]$'
+      # Form API: what the user submitted in a form. Only when the receiver is a form state, not
+      # a field item, typed data or a config object, which have a getValue() too.
+      - patterns:
+          - pattern-either:
+              - pattern: $FORM_STATE->getValue(...)
+              - pattern: $FORM_STATE->getValues()
+              - pattern: $FORM_STATE->getUserInput()
+          - metavariable-regex:
+              metavariable: $FORM_STATE
+              regex: '(?s)^.*((\$|_|->|[Ss]ub)[Ff]orm_?[Ss]tate|[a-z0-9]FormState)(\(\))?(\s*->\s*cleanValues\(\))?$'
+    pattern-sanitizers:
+      # An entity loaded by an id from the input: its fields come from the database, not from
+      # the request (a field a user filled in earlier is stored input, which the pattern rules
+      # such as #markup with a variable still see).
+      # Only an entity storage or an entity class: another ->load() (a template or file loader,
+      # a parser) may hand back the input itself.
+      - patterns:
+          - pattern-either:
+              - pattern: $STORAGE->load(...)
+              - pattern: $STORAGE->loadMultiple(...)
+              - pattern: $STORAGE->loadByProperties(...)
+          - metavariable-regex:
+              metavariable: $STORAGE
+              regex: '(?is).*storage(\(.*\))?$'
+      - patterns:
+          - pattern-either:
+              - pattern: $CLASS::load(...)
+              - pattern: $CLASS::loadMultiple(...)
+          - metavariable-regex:
+              metavariable: $CLASS
+              regex: '^(\\?([A-Za-z0-9_]+\\)*Entity\\[A-Za-z0-9_]+|Node|NodeType|Media|MediaType|Term|Vocabulary|File|User|Role|Comment|Paragraph|ParagraphsType|BlockContent|MenuLinkContent|Webform|WebformSubmission|Product|ProductVariation|Order|Store|PathAlias|Redirect)$'
+      - pattern: (int) $X
+      - pattern: intval(...)
+      # escapeField() is no sanitizer here: it keeps the column name, which is the risk.
+    pattern-sinks:
+      # The first argument only: the value is a placeholder, the operator is
+      # drupal-sqli-from-request's, and core maps any sort direction other than DESC to ASC.
+      # condition() with a value: a condition group passed alone (`->condition($or)`) carries
+      # the taint of its own values, not a field name.
+      - patterns:
+          - pattern-either:
+              - pattern: $QUERY->condition($FIELD, $VALUE, ...)
+              - pattern: $QUERY->havingCondition($FIELD, $VALUE, ...)
+              - pattern: $QUERY->conditionAggregate($FIELD, $FUNC, ...)
+              - pattern: $QUERY->aggregate($FIELD, $FUNC, ...)
+              - pattern: $QUERY->orderBy($FIELD, ...)
+              - pattern: $QUERY->sort($FIELD, ...)
+              - pattern: $QUERY->sortAggregate($FIELD, $FUNC, ...)
+          - focus-metavariable: $FIELD
 
   - id: drupal-ssrf-from-request
     languages: [php]

@@ -4,7 +4,7 @@ Static-analysis rules for Drupal 10/11 custom code, for [Opengrep](https://githu
 and Semgrep CE (the rule syntax is the same), with ready-to-copy CI jobs for GitHub Actions and
 GitLab CI.
 
-- **32 rules** for custom PHP, `*.routing.yml` and Twig: unsafe queries and output, request
+- **33 rules** for custom PHP, `*.routing.yml` and Twig: unsafe queries and output, request
   input reaching redirects, SQL, file paths and HTTP requests, missing CSRF and access checks on
   routes, upload validators that allow every extension, weak randomness for secrets, disabled
   protections (the form token included) and information disclosure. Catalog with the reason,
@@ -119,7 +119,7 @@ that fails because of non-ASCII text usually needs no entry: see [Limits](#limit
 | --- | --- | --- |
 | `rules/drupal-php.yml` | PHP | SQL built by concatenation, `#markup` and `Markup::create()` with variables, superglobals (`$_SERVER` included), static `\Drupal::` calls in DI classes, debug output |
 | `rules/drupal-php-hardening.yml` | PHP | `accessCheck(FALSE)`, `unserialize()` without `allowed_classes`, exception messages in responses and messenger output, `t()` with built strings, disabled TLS verification, `#token` set to FALSE on a form, shell commands and `eval()` with variables, `inline_template` from a variable, upload validators that allow every extension, weak randomness (`mt_rand()`, `uniqid()`, ...) for tokens and passwords, HTTP requests to variable URLs and access checkers that always allow (audit) |
-| `rules/drupal-php-taint.yml` | PHP, taint | request input and submitted form values to `TrustedRedirectResponse`, raw SQL, HTTP request URLs, `#markup` / `#prefix` / `#suffix` / `#children`, the text of `t()`, file paths |
+| `rules/drupal-php-taint.yml` | PHP, taint | request input and submitted form values to `TrustedRedirectResponse`, raw SQL (`having()` included), the operator of `condition()` / `havingCondition()` / `conditionAggregate()` and the function of aggregate entity queries, HTTP request URLs, `#markup` / `#prefix` / `#suffix` / `#children`, the text of `t()`, file paths; the field of `condition()`, `havingCondition()`, `conditionAggregate()`, `aggregate()` and the sort field of `orderBy()`, `sort()`, `sortAggregate()` (audit) |
 | `rules/drupal-routing.yml` | `*.routing.yml` | route without an access requirement, POST/PUT/PATCH/DELETE without CSRF requirement, `_access: 'TRUE'` on `/admin` paths and on state-changing methods |
 | `rules/drupal-twig.yml` | Twig | the `raw` filter, `{% autoescape false %}` |
 
@@ -156,11 +156,11 @@ what these rules are for and where they are noisy:
 1. Put the rule in the file for its language, with `metadata.triage` (what to check before
    calling it a true positive), `metadata.cwe`, `metadata.owasp` and a reference.
 2. Add fixtures next to it: `ruleid:` before every line that must be reported, `ok:` before
-   those that must not. PHP fixtures live in `rules/<file>.php`, routing fixtures in
-   `rules/drupal-routing.test.yaml`. Twig cannot use annotations; lines of `fixtures/twig/*.twig`
-   that end with `{# BAD: <rule-id> #}` (ids separated by `, ` for several rules) must be
-   reported by those rules, other lines by none
-   (checked by `scripts/check-twig-fixture.py`).
+   those that must not. PHP fixtures live in `rules/<file>.php` (both engines also pick up
+   `rules/<file>.<name>.php`), routing fixtures in `rules/drupal-routing.test.yaml`. Twig
+   cannot use annotations; lines of `fixtures/twig/*.twig` that end with
+   `{# BAD: <rule-id> #}` (ids separated by `, ` for several rules) must be reported by those
+   rules, other lines by none (checked by `scripts/check-twig-fixture.py`).
 3. `scripts/test-rules.sh` (local `semgrep` or the pinned Docker image), and the same fixtures
    on Opengrep: `scripts/test-rules.sh --engine opengrep`. Then regenerate the catalog:
    `python3 scripts/gen-rules-doc.py > docs/rules.md`.
@@ -170,7 +170,13 @@ what these rules are for and where they are noisy:
 Things that cost time here:
 
 - A `FALSE` (upper case) in a PHP pattern does not parse; match it with
-  `metavariable-regex: '(?i)^false$'`.
+  `metavariable-regex: '(?i)^false$'`. `TRUE` does not parse on Semgrep either.
+- An upper-case `TRUE` / `FALSE` or a `match` anywhere in a PHP file changes Semgrep's
+  results elsewhere in that file: with one of them added, Semgrep no longer reports the
+  `"${term}"` fixture of `drupal-php-taint.php`, while Opengrep still does. Most real Drupal
+  files contain them, so
+  `rules/drupal-php-taint.php` has none of them and `rules/drupal-php-taint.php8.php` holds
+  fixtures written with them: a fixture in the wrong file can make an unrelated line fail.
 - `metavariable-regex` is anchored at the start of the text: use `(?s).*\$.*` to find a
   variable anywhere in an expression.
 - Do not name a fixture directory `tests/`: it is ignored by default.
