@@ -49,10 +49,10 @@ docker run --rm -v "$PWD:/work" -v /path/to/drupal-sast-rules:/rules:ro -w /work
 | GitHub Actions | [ci/github/drupal-sast.yml](ci/github/drupal-sast.yml) | checks out the rules at a pinned ref, installs Opengrep, scans, uploads the SARIF report as an artifact and to code scanning |
 | GitLab CI | [ci/gitlab/drupal-sast.gitlab-ci.yml](ci/gitlab/drupal-sast.gitlab-ci.yml) | fetches the rules at a pinned ref, installs Opengrep, scans, publishes the GitLab SAST report |
 
-Both fail the pipeline on an `ERROR` finding and, with `--strict`, when the engine could not fully analyse a file (a parse error or a timeout). They pass `--disable-nosem`, so a `nosemgrep` comment in the scanned code does not silence a finding (see [Limits](#limits) for what a pull request can still do). On a real project the first run usually names a few files that never parse (some Drupal config YAML): put them in `.semgrepignore`. `scan.sh` run by hand does not fail on parse problems unless you pass `--strict`; it prints them. While this repository is private the job
-needs a read token for it (`DRUPAL_SAST_RULES_TOKEN`; the files say how to create it). Pin
-`RULES_REF` to a commit SHA: a rule update then reaches a project only when someone changes
-that line.
+Both fail the pipeline on an `ERROR` finding and, with `--strict`, when the engine could not fully analyse a file (a parse error or a timeout). They pass `--disable-nosem`, so a `nosemgrep` comment in the scanned code does not silence a finding (see [Limits](#limits) for what a pull request can still do). On a real project the first run usually names a few files that never parse (some Drupal config YAML): put them in `.semgrepignore`. `scan.sh` run by hand does not fail on parse problems unless you pass `--strict`; it prints them. The jobs
+fetch this public repository without a token; `DRUPAL_SAST_RULES_TOKEN` is needed only when
+they point to a private copy of the rules (the files say how to create it). Pin `RULES_REF` to
+a commit SHA: a rule update then reaches a project only when someone changes that line.
 
 What the two reports give you depends on the platform: the SARIF upload shows findings in the
 GitHub Security tab and on the pull request (a private repository needs GitHub Code Security
@@ -63,10 +63,15 @@ Start with custom code only (`web/modules/custom`, `web/themes/custom`): core, c
 `vendor/` are the Drupal security team's and Composer's business, and scanning them buries the
 signal. Copy [.semgrepignore.example](.semgrepignore.example) to `.semgrepignore` in the project.
 
-### Without access to this repository: a vendored copy
+### Without network access to this repository: a vendored copy
 
-While this repository is private, or when a CI runner must not hold a token for it, copy the
-rules into the project at one exact version:
+When a CI runner cannot reach GitHub, or the project wants the rules pinned by content and
+reviewed in its own repository, copy the rules into the project at one exact version. The CI
+files then need two changes: drop the step that fetches the rules into `.sast` (the GitLab job
+deletes `.sast` before it fetches) and run `.sast/scripts/...` directly. A runner without
+network access also cannot run `install-opengrep.sh`, which downloads the engine from GitHub:
+give it the engine some other way (an image with Opengrep or Semgrep, an internal mirror with
+the same checksum).
 
 ```bash
 scripts/vendor.sh /path/to/project/.sast            # copies rules/*.yml and the scripts
@@ -196,9 +201,9 @@ Things that cost time here:
 
 ## Contributing
 
-Rules, fixtures, documentation, commit messages, pull requests and comments in this repository
-are written as if the repository were public: keep examples generic, and put no project
-names, hosts, ports, paths, tokens or issue-tracker references in them. A fixture shows a
+This repository is public, and so are its rules, fixtures, documentation, commit messages,
+pull requests and comments: keep examples generic, and put no project names, hosts, ports,
+paths, tokens or issue-tracker references in them. A fixture shows a
 pattern, not someone's code.
 
 ## Licence

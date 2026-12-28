@@ -84,7 +84,7 @@ done
 expect 1 "install-opengrep.sh refuses an unpinned platform" env OPENGREP_PLATFORM=Linux-riscv64 "$I" "$WORK/og"
 grep -q 'no Opengrep binary pinned for Linux-riscv64' "$WORK/out" && echo "ok   the message names the platform" \
   || { echo "FAIL the message does not name the platform"; fails=$((fails + 1)); }
-expect 1 "install-opengrep.sh wants a checksum for another version" env OPENGREP_VERSION=v0.0.0 "$I" "$WORK/og"
+expect 1 "install-opengrep.sh wants a checksum for another version" env -u OPENGREP_SHA256 OPENGREP_VERSION=v0.0.0 "$I" "$WORK/og"
 [ ! -e "$WORK/og/opengrep" ] && echo "ok   nothing was downloaded" || { echo "FAIL a binary was left behind"; fails=$((fails + 1)); }
 
 # --- vendor.sh

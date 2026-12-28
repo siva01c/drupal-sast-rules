@@ -42,19 +42,22 @@ else
   die "no pinned checksum for $VERSION, set OPENGREP_SHA256"
 fi
 
-# macOS has shasum, not sha256sum.
-sha256() {
-  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{print $1}'
-  elif command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | awk '{print $1}'
-  else die "neither sha256sum nor shasum found"
-  fi
-}
+# The tools print lower case; a pasted OPENGREP_SHA256 may be in upper case.
+SHA256="$(printf '%s' "$SHA256" | tr 'A-F' 'a-f')"
+
+# macOS has shasum, not sha256sum. Looked up before the download: without either nothing can
+# be checked.
+if command -v sha256sum >/dev/null 2>&1; then HASH=(sha256sum)
+elif command -v shasum >/dev/null 2>&1; then HASH=(shasum -a 256)
+else die "neither sha256sum nor shasum found"
+fi
 
 DEST="${1:-.bin}"
 BASE="https://github.com/opengrep/opengrep/releases/download/$VERSION"
 mkdir -p "$DEST"
 curl -fsSL -o "$DEST/opengrep" "$BASE/$ASSET"
-if [ "$(sha256 "$DEST/opengrep")" != "$SHA256" ]; then
+GOT="$("${HASH[@]}" "$DEST/opengrep" | awk '{print $1}')"
+if [ "$GOT" != "$SHA256" ]; then
   rm -f "$DEST/opengrep"
   die "checksum mismatch for $ASSET"
 fi
