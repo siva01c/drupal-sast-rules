@@ -160,6 +160,59 @@ rules:
           metavariable: $OFF
           regex: '(?i)^(false|0)$'
 
+  - id: drupal-form-token-disabled
+    languages: [php]
+    severity: WARNING
+    message: >-
+      `#token` set to FALSE turns off the CSRF token that the Form API adds to a form shown to
+      an authenticated user. That token is why form routes need no `_csrf_token` requirement;
+      without it, another site can make a logged-in user's browser submit this form. Remove
+      the line on any form that saves, deletes or sends something, and keep it only on forms
+      that read (a search or filter form, best declared with `'#method' => 'get'`).
+    metadata:
+      category: security
+      asvs: ["V3.5.1"]
+      cwe: ["CWE-352: Cross-Site Request Forgery (CSRF)"]
+      owasp: ["A01:2021 - Broken Access Control"]
+      confidence: MEDIUM
+      triage: >-
+        True positive when the form's submit handler changes state (saves or deletes an entity
+        or config, sends a mail, calls a remote service) and authenticated users can open it:
+        it is then as open to CSRF as a state-changing route without `_csrf_token`, which the
+        routing rules do not report because form routes normally carry this token. False
+        positive for a form that only reads, such as a search, filter or sort form: Drupal
+        core sets `#token` to FALSE itself on GET forms and its comment names search forms as
+        the intended use. Anonymous users never get a form token (it is bound to the session),
+        so the setting changes nothing for them. Not reported: a FALSE in the same function
+        as `'#method' => 'get'`, `$form['#method'] = 'get'` or `$form_state->setMethod('get')`
+        (any case); this check is textual, so a GET method set in another function is not
+        seen and is still reported. A string `#token` (a custom token ID) keeps the token.
+      references:
+        - https://www.drupal.org/docs/drupal-apis/form-api
+    # FALSE is matched by regex: a literal FALSE in a PHP pattern does not parse.
+    # The whole function is matched first, so that the GET exclusion below sees every line of
+    # it; focus-metavariable then reports the FALSE itself.
+    patterns:
+      - pattern-either:
+          - pattern: |
+              function $FN(...) { ... $FORM['#token'] = $OFF; ... }
+          - pattern: |
+              function $FN(...) { ... <... [..., '#token' => $OFF, ...] ...>; ... }
+          # Code outside any function (a top-level statement in an include file).
+          - patterns:
+              - pattern-either:
+                  - pattern: $FORM['#token'] = $OFF
+                  - pattern: "[..., '#token' => $OFF, ...]"
+              - pattern-not-inside: |
+                  function $FN(...) { ... }
+      - metavariable-regex:
+          metavariable: $OFF
+          regex: '(?i)^false$'
+      # A GET form: core disables the token on it anyway.
+      - pattern-not-regex: >-
+          (?i)(\[\s*['"]#method['"]\s*\]\s*=|['"]#method['"]\s*=>|->setMethod\()\s*['"]get['"]
+      - focus-metavariable: $OFF
+
   - id: drupal-shell-command-with-variable
     languages: [php]
     severity: ERROR
