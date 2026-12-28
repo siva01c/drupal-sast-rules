@@ -38,9 +38,12 @@ jobs:
         run: .bin/opengrep test rules/
       - name: Scan and vendor scripts
         run: scripts/test-scripts.sh
+      - name: Checksum of the macOS Intel binary (downloaded, not run)
+        run: OPENGREP_PLATFORM=Darwin-x86_64 scripts/install-opengrep.sh "$RUNNER_TEMP/osx-x86"
 
   # The other pinned binaries: each must download, match its checksum and pass the fixtures.
-  # macOS on Intel has no runner here; its checksum is checked by test-scripts.sh only.
+  # macOS on Intel has no runner here: the opengrep job downloads that binary and checks its
+  # checksum without running it.
   opengrep-platforms:
     strategy:
       fail-fast: false
