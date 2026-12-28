@@ -236,6 +236,27 @@ class UploadValidatorsFixture {
     $more['FileExtension']['extensions'] = 'jpg png';
   }
 
+  public function conditionalList($extensions) {
+    // The list is only set on one path: every extension is allowed when it is empty.
+    // ruleid: drupal-upload-validators-allow-all-extensions
+    $v['FileExtension'] = [];
+    if ($extensions) {
+      $v['FileExtension']['extensions'] = $extensions;
+    }
+    return $v;
+  }
+
+  public function entriesInBetween($extensions) {
+    // Reported: the list is not set by the next statement.
+    // ruleid: drupal-upload-validators-allow-all-extensions
+    $w['FileExtension'] = [];
+    // ruleid: drupal-upload-validators-allow-all-extensions
+    $other = ['FileExtension' => []];
+    // ruleid: drupal-upload-validators-allow-all-extensions
+    $legacy = ['file_validate_extensions' => ''];
+    $w['FileExtension']['extensions'] = $extensions;
+  }
+
 }
 
 class AlwaysAllowedAccessCheck implements AccessInterface {
@@ -338,6 +359,35 @@ class WeakRandomFixture {
     $apiKey = uniqid('key_');
     // ruleid: drupal-weak-random-for-secret
     $nonce = base_convert((string) mt_rand(), 10, 36);
+
+    // ruleid: drupal-weak-random-for-secret
+    $tokens[] = md5(uniqid());
+    // ruleid: drupal-weak-random-for-secret
+    $passwords[$user->id()] = uniqid();
+    // ruleid: drupal-weak-random-for-secret
+    $otp[0] = mt_rand();
+    // ruleid: drupal-weak-random-for-secret
+    $this->tokens[$user->id()][] = uniqid();
+    // ruleid: drupal-weak-random-for-secret
+    $user->setPassword(uniqid());
+    // ruleid: drupal-weak-random-for-secret
+    $entity->setValue('token', uniqid());
+    // ruleid: drupal-weak-random-for-secret
+    $passcode = mt_rand(100000, 999999);
+    // ruleid: drupal-weak-random-for-secret
+    $passphrase = uniqid();
+    // ruleid: drupal-weak-random-for-secret
+    $csrftoken = md5(uniqid());
+    // ruleid: drupal-weak-random-for-secret
+    $authtoken = uniqid();
+    // The last subscript is a quoted key: it decides, not the array name.
+    // ok: drupal-weak-random-for-secret
+    $tokens['label'] = uniqid();
+    // The secret word is in the subscript, not in the array name.
+    // ok: drupal-weak-random-for-secret
+    $items[$token] = uniqid();
+    // ok: drupal-weak-random-for-secret
+    $user->setUsername(uniqid());
 
     // A CSPRNG is fine.
     // ok: drupal-weak-random-for-secret

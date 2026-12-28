@@ -304,7 +304,9 @@ rules:
         a field setting a site builder left empty on purpose (as core's JSON:API and REST upload
         resources do). `'FileExtension' => ['extensions' => '']` and the deprecated form
         `'file_validate_extensions' => ['']` are not reported: they keep the validator with an
-        empty list, which rejects every file. A list held in a variable is not checked.
+        empty list, which rejects every file. A list held in a variable is not checked. An
+        empty `FileExtension` entry is exempt only when the very next statement sets its
+        `extensions`; a list set later or under a condition is reported.
       references:
         - https://www.drupal.org/node/3363700
         - https://api.drupal.org/api/drupal/core%21modules%21file%21src%21Upload%21FileUploadHandler.php/class/FileUploadHandler/10
@@ -316,7 +318,14 @@ rules:
           - patterns:
               - pattern-either:
                   - pattern-inside: "[..., 'FileExtension' => [], ...]"
-                  - pattern-inside: $VALIDATORS['FileExtension'] = [];
+                  - patterns:
+                      - pattern-inside: $VALIDATORS['FileExtension'] = [];
+                      # An empty entry that gets its list in the very next statement. Only the
+                      # next one: `...` would also reach a list set under a condition, and hide
+                      # every other finding in between.
+                      - pattern-not-inside: |
+                          $VALIDATORS['FileExtension'] = [];
+                          $VALIDATORS['FileExtension']['extensions'] = $LIST;
               - pattern: "'FileExtension'"
           # Drupal 10 only (removed in 11): the deprecated callback with an empty string, or
           # with an empty array (allow-all on 10.0/10.1, a type error on 10.2+).
@@ -327,11 +336,6 @@ rules:
                   - pattern-inside: $VALIDATORS['file_validate_extensions'] = '';
                   - pattern-inside: $VALIDATORS['file_validate_extensions'] = [];
               - pattern: "'file_validate_extensions'"
-      # An empty entry that gets its list in a later statement.
-      - pattern-not-inside: |
-          $VALIDATORS['FileExtension'] = [];
-          ...
-          $VALIDATORS['FileExtension']['extensions'] = $LIST;
 
   - id: drupal-access-check-always-allowed
     languages: [php]
@@ -401,9 +405,10 @@ rules:
       confidence: LOW
       triage: >-
         The rule judges by name only: the weak call is assigned to, appended to or stored
-        under a variable, property, array key or setter key, or returned from a function,
-        whose name contains token, secret, password, passwd, pwd, pass, nonce, salt, otp,
-        pin or csrf, a key with a prefix such as api, private, secret or access
+        under a variable, property, array element, array key or setter key, passed to a
+        `set...()` method, or returned from a function, whose name contains token, secret,
+        password, passwd, pwd, pass, passcode, passphrase, nonce, salt, otp, pin or csrf (or
+        a compound such as `csrftoken` or `authtoken`), a key with a prefix such as api, private, secret or access
         (`$api_key`; a bare `$key` is not reported), or a code with a prefix such as
         verification, reset or coupon. True positive when the value guards access, is sent to
         a user to prove who they are, or must not be guessed (a reset link, an API key, a
@@ -418,22 +423,32 @@ rules:
       - pattern-either:
           - pattern: $NAME = $VALUE;
           - pattern: $NAME .= $VALUE;
+          - pattern: $NAME[] = $VALUE;
           - pattern: "[..., $NAME => $VALUE, ...]"
           - pattern: $OBJECT->set($NAME, $VALUE, ...)
+          - pattern: $OBJECT->setValue($NAME, $VALUE, ...)
+          # A setter named after the secret: `->setPassword($value)`.
+          - patterns:
+              - pattern: $OBJECT->$NAME($VALUE)
+              - metavariable-regex:
+                  metavariable: $NAME
+                  regex: ^set[A-Z_]
           - pattern: |
               function $NAME(...) { ... return $VALUE; }
       # The last identifier of the name (`$token`, `$this->resetToken`, `$data['api_key']`,
       # a setter key `'my_module.secret'`, a function `generatePassword`) holds one of the
       # words as a word of its own: at the start, after `_` or another non-letter, or at a
       # camelCase boundary, and not followed by a lower-case letter (`$tokenizer`, `$passed`
-      # and `$bypass` do not match). A plain `key` or `code` is too common to report, and
+      # and `$bypass` do not match). Unquoted subscripts after it are skipped (`$tokens[]`,
+      # `$passwords[$uid]`); a quoted key decides by itself. Lower-case compounds
+      # (`csrftoken`, `passphrase`) are listed. A plain `key` or `code` is too common to report, and
       # `hash` names cache-busting and site identifiers far more often than secrets.
       # The cheap name check runs before the pattern check on the value: in this order the
       # rule costs a fraction of the time on a large code base.
       - metavariable-regex:
           metavariable: $NAME
           regex: >-
-            ^(?:.*[^A-Za-z0-9_])?[A-Za-z0-9_]*?(?:(?<![A-Za-z])|(?<=[a-z0-9])(?=[A-Z]))(?:(?i:token|secret|password|passwd|pwd|pass|nonce|salt|otp|pin|csrf)|(?i:api|private|secret|access|auth|encryption|signing|hmac|license|session)_?(?i:key)|(?i:verification|verify|confirmation|confirm|activation|reset|auth|security|access|otp|sms|login|invite|invitation|coupon|voucher|promo|discount)_?(?i:code))(?:e?s)?(?![a-z])[A-Za-z0-9_]*(?:['"]\]?)?$
+            ^(?:.*[^A-Za-z0-9_])?[A-Za-z0-9_]*?(?:(?<![A-Za-z])|(?<=[a-z0-9])(?=[A-Z]))(?:(?i:token|secret|password|passwd|pwd|pass|passcode|passphrase|nonce|salt|otp|pin|csrf)|(?i:csrf|auth|access|api|refresh|session|bearer|reset)(?i:token)|(?i:api|private|secret|access|auth|encryption|signing|hmac|license|session)_?(?i:key)|(?i:verification|verify|confirmation|confirm|activation|reset|auth|security|access|otp|sms|login|invite|invitation|coupon|voucher|promo|discount)_?(?i:code))(?:e?s)?(?![a-z])[A-Za-z0-9_]*(?:['"]\]?)?(?:\[[^'"\]]*\])*$
       - metavariable-pattern:
           metavariable: $VALUE
           pattern-either:
