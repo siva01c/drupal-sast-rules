@@ -7,6 +7,7 @@
 // used only as test input for the rules; they are never executed or loaded by Drupal.
 
 use Drupal\Core\Cache\CacheableJsonResponse;
+use Drupal\Core\Form\FormStateInterface;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -184,6 +185,90 @@ class HardeningFixture {
     exec(escapeshellcmd('convert ' . $file));
     // ruleid: drupal-shell-command-with-variable
     exec("convert ${file} out.png");
+  }
+
+  // A form that saves: the token must stay.
+  public function buildSettingsForm(array $form, FormStateInterface $form_state): array {
+    $form['name'] = ['#type' => 'textfield', '#title' => $this->t('Name')];
+    // ruleid: drupal-form-token-disabled
+    $form['#token'] = FALSE;
+    return $form;
+  }
+
+  public function submitSettingsForm(array &$form, FormStateInterface $form_state): void {
+    $this->configFactory->getEditable('example.settings')->set('name', $form_state->getValue('name'))->save();
+  }
+
+  public function buildDeleteForm(array $form, FormStateInterface $form_state): array {
+    return [
+      '#title' => $this->t('Delete item'),
+      // ruleid: drupal-form-token-disabled
+      '#token' => false,
+      'actions' => ['submit' => ['#type' => 'submit', '#value' => $this->t('Delete')]],
+    ];
+  }
+
+  public function buildPostForm(array $form, FormStateInterface $form_state): array {
+    $form['#method'] = 'post';
+    foreach ($this->items as $item) {
+      if ($item->isLocked()) {
+        // ruleid: drupal-form-token-disabled
+        $form['#token'] = FALSE;
+      }
+    }
+    return $form;
+  }
+
+  // GET forms (search, filter): core sets #token to FALSE on them itself.
+  public function buildSearchForm(array $form, FormStateInterface $form_state): array {
+    $form = [
+      '#method' => 'get',
+      // ok: drupal-form-token-disabled
+      '#token' => FALSE,
+      'keys' => ['#type' => 'search'],
+    ];
+    return $form;
+  }
+
+  public function buildFilterForm(array $form, FormStateInterface $form_state): array {
+    // ok: drupal-form-token-disabled
+    $form['#token'] = FALSE;
+    $form['#method'] = 'GET';
+    return $form;
+  }
+
+  public function buildSortForm(array $form, FormStateInterface $form_state): array {
+    $form_state->setMethod('GET');
+    // ok: drupal-form-token-disabled
+    $form['#token'] = FALSE;
+    return $form;
+  }
+
+  // Neither a commented-out line nor another object's setMethod() makes it a GET form.
+  public function buildCommentedForm(array $form, FormStateInterface $form_state): array {
+    // $form['#method'] = 'get';
+    // ruleid: drupal-form-token-disabled
+    $form['#token'] = FALSE;
+    return $form;
+  }
+
+  public function buildRequestForm(array $form, FormStateInterface $form_state): array {
+    $request->setMethod('GET');
+    // ruleid: drupal-form-token-disabled
+    $form['#token'] = FALSE;
+    return $form;
+  }
+
+  public function buildTokenForm(array $form, FormStateInterface $form_state): array {
+    // ok: drupal-form-token-disabled
+    $form['#token'] = 'example_custom_token';
+    // ok: drupal-form-token-disabled
+    $form['#token'] = TRUE;
+    // ok: drupal-form-token-disabled
+    $other = ['#token' => 'example_custom_token', '#type' => 'container'];
+    // ok: drupal-form-token-disabled
+    $more = ['#token' => TRUE];
+    return $form;
   }
 
 }
@@ -428,3 +513,13 @@ class WeakRandomFixture {
   }
 
 }
+function example_form_alter(array &$form, FormStateInterface $form_state, $form_id) {
+  if ($form_id === 'example_contact_form') {
+    // ruleid: drupal-form-token-disabled
+    $form['#token'] = FALSE;
+  }
+}
+
+// A statement outside any function.
+// ruleid: drupal-form-token-disabled
+$form['#token'] = FALSE;

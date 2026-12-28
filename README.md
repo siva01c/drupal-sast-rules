@@ -4,11 +4,11 @@ Static-analysis rules for Drupal 10/11 custom code, for [Opengrep](https://githu
 and Semgrep CE (the rule syntax is the same), with ready-to-copy CI jobs for GitHub Actions and
 GitLab CI.
 
-- **31 rules** for custom PHP, `*.routing.yml` and Twig: unsafe queries and output, request
+- **32 rules** for custom PHP, `*.routing.yml` and Twig: unsafe queries and output, request
   input reaching redirects, SQL, file paths and HTTP requests, missing CSRF and access checks on
   routes, upload validators that allow every extension, weak randomness for secrets, disabled
-  protections and information disclosure. Catalog with the reason, triage hints
-  and source of each rule: [docs/rules.md](docs/rules.md).
+  protections (the form token included) and information disclosure. Catalog with the reason,
+  triage hints and source of each rule: [docs/rules.md](docs/rules.md).
 - **Tested.** Every rule has fixtures with lines it must report (`ruleid:`) and lines it must
   not (`ok:`); `scripts/test-rules.sh` runs them, and CI runs them on both engines.
 - **One scan command** for both engines and both CI systems: `scripts/scan.sh`.
@@ -50,7 +50,7 @@ docker run --rm -v "$PWD:/work" -v /path/to/drupal-sast-rules:/rules:ro -w /work
 | GitHub Actions | [ci/github/drupal-sast.yml](ci/github/drupal-sast.yml) | checks out the rules at a pinned ref, installs Opengrep, scans, uploads the SARIF report as an artifact and to code scanning |
 | GitLab CI | [ci/gitlab/drupal-sast.gitlab-ci.yml](ci/gitlab/drupal-sast.gitlab-ci.yml) | fetches the rules at a pinned ref, installs Opengrep, scans, publishes the GitLab SAST report |
 
-Both fail the pipeline on an `ERROR` finding and, with `--strict`, when the engine could not fully analyse a file (a parse error or a timeout). They pass `--disable-nosem`, so a `nosemgrep` comment in the scanned code does not silence a finding (see [Limits](#limits) for what a pull request can still do). On a real project the first run usually names a few files that never parse (some Drupal config YAML): put them in `.semgrepignore`. `scan.sh` run by hand does not fail on parse problems unless you pass `--strict`; it prints them. The jobs
+Both fail the pipeline on an `ERROR` finding and, with `--strict`, when the engine could not fully analyse a file (a parse error or a timeout). They pass `--disable-nosem`, so a `nosemgrep` comment in the scanned code does not silence a finding (see [Limits](#limits) for what a pull request can still do). On a real project the first run may name a few files that never parse (some Drupal config YAML): list them in a known-partial file (`--known-partial`, [below](#parse-problems-that-cannot-be-fixed)), not in `.semgrepignore`. An ignored file is hidden from every rule for good; a listed one is still scanned, and the job fails again when its error changes. `scan.sh` run by hand does not fail on parse problems unless you pass `--strict`; it prints them. The jobs
 fetch this public repository without a token; `DRUPAL_SAST_RULES_TOKEN` is needed only when
 they point to a private copy of the rules (the files say how to create it). Pin `RULES_REF` to
 a commit SHA: a rule update then reaches a project only when someone changes that line.
@@ -102,19 +102,23 @@ require a code owner for `.sast/` and the workflow. A maintainer can prove a cop
 contents from the source commit, not from the copy. Updating a project means copying again from
 a newer commit and committing the difference.
 
+### Parse problems that cannot be fixed
+
 Parse problems that cannot be fixed (a YAML file the engine does not understand, a PHP construct
 it only parses partly) are listed once in a file passed with `--known-partial FILE`, one
 `PATH :: ERROR TYPE` per line (for example `src/A.php :: PartialParsing`; the scan prints the
 type of every problem). With `--strict` a listed file is tolerated only with that error type;
 every other file, another error type and every timeout fail the job, and the scan says when a
 listed entry no longer needs to be there.
+Prefer this to `.semgrepignore`, which removes the file from every rule. A `*.routing.yml` file
+that fails because of non-ASCII text usually needs no entry: see [Limits](#limits).
 
 ## Rules, in short
 
 | File | Language | Rules |
 | --- | --- | --- |
 | `rules/drupal-php.yml` | PHP | SQL built by concatenation, `#markup` and `Markup::create()` with variables, superglobals (`$_SERVER` included), static `\Drupal::` calls in DI classes, debug output |
-| `rules/drupal-php-hardening.yml` | PHP | `accessCheck(FALSE)`, `unserialize()` without `allowed_classes`, exception messages in responses and messenger output, `t()` with built strings, disabled TLS verification, shell commands and `eval()` with variables, `inline_template` from a variable, upload validators that allow every extension, weak randomness (`mt_rand()`, `uniqid()`, ...) for tokens and passwords, HTTP requests to variable URLs and access checkers that always allow (audit) |
+| `rules/drupal-php-hardening.yml` | PHP | `accessCheck(FALSE)`, `unserialize()` without `allowed_classes`, exception messages in responses and messenger output, `t()` with built strings, disabled TLS verification, `#token` set to FALSE on a form, shell commands and `eval()` with variables, `inline_template` from a variable, upload validators that allow every extension, weak randomness (`mt_rand()`, `uniqid()`, ...) for tokens and passwords, HTTP requests to variable URLs and access checkers that always allow (audit) |
 | `rules/drupal-php-taint.yml` | PHP, taint | request input and submitted form values to `TrustedRedirectResponse`, raw SQL, HTTP request URLs, `#markup` / `#prefix` / `#suffix` / `#children`, the text of `t()`, file paths |
 | `rules/drupal-routing.yml` | `*.routing.yml` | route without an access requirement, POST/PUT/PATCH/DELETE without CSRF requirement, `_access: 'TRUE'` on `/admin` paths and on state-changing methods |
 | `rules/drupal-twig.yml` | Twig | the `raw` filter, `{% autoescape false %}` |
@@ -194,6 +198,24 @@ Things that cost time here:
   followed. A controller argument
   filled from a route parameter (`/item/{slug}`) is input too, but nothing in the code marks
   it; the pattern rules (concatenated SQL, `#markup` with a variable) still see it.
+- The YAML parser of both engines (seen with Opengrep 2.2.0 and Semgrep 1.182.1) rejects some
+  valid files with non-ASCII characters: Czech `ř š ť ů ž ň` in single quotes, `ě` in double
+  quotes, a plain (unquoted) value or key that starts with `ř`, `ä` or `é`, others depending on
+  their UTF-8 bytes. It reports `Other syntax error` and skips the whole file. `scan.sh`
+  therefore also scans a temporary copy of each `*.routing.yml` file with non-ASCII bytes in
+  which only values change: every non-ASCII character of a quoted or plain value, or of an item
+  of a flow sequence, becomes `z`. Keys (route names), anchors, aliases, tags and comments stay
+  as they are, so two routes never merge, and every line keeps its number. When the file itself
+  does not parse and the engine scans the copy without an error, the copy's findings are
+  reported under the original path (columns can differ; a message or metavariable that quotes a
+  value shows `z`), and the syntax error no longer counts for `--strict`. In every other case
+  the original's error stands. A file gets no copy when a line is outside a simple subset of
+  YAML (`key: value`, `- item`, comments, quoted scalars and flow sequences on one line; no flow
+  mappings, block scalars or multi-line values), when a quoted key or a line with an anchor,
+  alias or tag holds non-ASCII text, when it is not valid UTF-8, or when it contains a character
+  YAML reads as a line break (U+0085, U+2028, U+2029, a lone CR) or a byte order mark after the
+  start. A route name that starts with such a character therefore stays a parse error. Other
+  YAML files are not handled this way, and neither is a direct call of the engine.
 - The CSRF rule looks at routes that list `methods:`. A route without that key accepts every
   method and is not reported; neither is a state change behind a GET link.
 - The gate trusts two things in the scanned project. `.semgrepignore` decides which files are
