@@ -334,3 +334,184 @@ rules:
       - metavariable-regex:
           metavariable: $URL
           regex: '^\$'
+
+  - id: drupal-upload-validators-allow-all-extensions
+    languages: [php]
+    severity: WARNING
+    message: >-
+      These upload validators allow every file extension. A `FileExtension` validator without
+      an `extensions` key (and, on Drupal 10, `file_validate_extensions` set to an empty
+      string, or to an empty array on Drupal 10.0/10.1) tells Drupal's upload handler to drop
+      the extension check. Leaving the validator out is safe: Drupal then uses its default list
+      of extensions. Pass the extensions this upload needs, for example
+      `'FileExtension' => ['extensions' => 'jpg png pdf']`.
+    metadata:
+      category: security
+      asvs: ["V5.2.2"]
+      cwe: ["CWE-434: Unrestricted Upload of File with Dangerous Type"]
+      owasp: ["A04:2021 - Insecure Design"]
+      confidence: MEDIUM
+      triage: >-
+        True positive when users who are not trusted administrators can reach the upload
+        (a form, a REST or JSON:API endpoint). Drupal still renames executable extensions
+        such as `.php` to `.php.txt` unless `allow_insecure_uploads` is on, but HTML, SVG and
+        other active content is stored as uploaded and can be served from the site's origin.
+        False positive when only a trusted administrator can upload, or when the code mirrors
+        a field setting a site builder left empty on purpose (as core's JSON:API and REST upload
+        resources do). `'FileExtension' => ['extensions' => '']` and the deprecated form
+        `'file_validate_extensions' => ['']` are not reported: they keep the validator with an
+        empty list, which rejects every file. A list held in a variable is not checked. An
+        empty `FileExtension` entry is exempt only when the very next statement sets its
+        `extensions`; a list set later or under a condition is reported.
+      references:
+        - https://www.drupal.org/node/3363700
+        - https://api.drupal.org/api/drupal/core%21modules%21file%21src%21Upload%21FileUploadHandler.php/class/FileUploadHandler/10
+    # The key is matched as a literal, not through a metavariable: in some files Semgrep binds
+    # a double-quoted string to a metavariable as its first character only.
+    patterns:
+      - pattern-either:
+          # Drupal 10.2+ and 11: FileExtension present without an `extensions` key.
+          - patterns:
+              - pattern-either:
+                  - pattern-inside: "[..., 'FileExtension' => [], ...]"
+                  - patterns:
+                      - pattern-inside: $VALIDATORS['FileExtension'] = [];
+                      # An empty entry that gets its list in the very next statement. Only the
+                      # next one: `...` would also reach a list set under a condition, and hide
+                      # every other finding in between.
+                      - pattern-not-inside: |
+                          $VALIDATORS['FileExtension'] = [];
+                          $VALIDATORS['FileExtension']['extensions'] = $LIST;
+              - pattern: "'FileExtension'"
+          # Drupal 10 only (removed in 11): the deprecated callback with an empty string, or
+          # with an empty array (allow-all on 10.0/10.1, a type error on 10.2+).
+          - patterns:
+              - pattern-either:
+                  - pattern-inside: "[..., 'file_validate_extensions' => '', ...]"
+                  - pattern-inside: "[..., 'file_validate_extensions' => [], ...]"
+                  - pattern-inside: $VALIDATORS['file_validate_extensions'] = '';
+                  - pattern-inside: $VALIDATORS['file_validate_extensions'] = [];
+              - pattern: "'file_validate_extensions'"
+
+  - id: drupal-access-check-always-allowed
+    languages: [php]
+    severity: INFO
+    message: >-
+      This access checker grants access unconditionally: its access() method only returns
+      `AccessResult::allowed()`. A route that has no other access requirement is open to
+      anyone through it, anonymous users included. Check a permission, a role or the object being accessed
+      (`AccessResult::allowedIfHasPermission()`, `allowedIf()`), or use `_access: 'TRUE'` in
+      the route so the public route is visible where routes are reviewed.
+    metadata:
+      category: security
+      asvs: ["V8.2.1"]
+      cwe: ["CWE-862: Missing Authorization"]
+      owasp: ["A01:2021 - Broken Access Control"]
+      confidence: LOW
+      triage: >-
+        An audit rule. True positive unless every route that uses the checker is public by
+        design or has another requirement (such as `_permission`) that does the check. Look the checker up in `*.services.yml` (its `applies_to` tag) and in the
+        routes that require it. Only classes that implement AccessInterface (imported with
+        `use`; the fully-qualified name in `implements` is not recognised) or whose name ends
+        in `AccessCheck` are checked; a controller method named in `_custom_access` is not
+        followed from the routing file. Cache metadata added to the result
+        (`->addCacheContexts()`, `->cachePerPermissions()`) does not make it conditional and is
+        still reported; `->andIf()` / `->orIf()` is not reported.
+      references:
+        - https://www.drupal.org/docs/drupal-apis/routing-system/access-checking-on-routes
+    patterns:
+      - pattern-either:
+          # Also matches a class that extends another or implements more interfaces.
+          - pattern-inside: |
+              class $CLASS implements AccessInterface { ... }
+          - patterns:
+              - pattern-inside: |
+                  class $CLASS { ... }
+              - metavariable-regex:
+                  metavariable: $CLASS
+                  regex: ^.*AccessCheck$
+      # The whole body is one return: no statement before it can be a condition.
+      - pattern: |
+          function access(...) {
+            return $RESULT;
+          }
+      # allowed(), optionally followed by calls that only add cache metadata. A call with
+      # nested parentheses in its arguments, or andIf()/orIf(), does not match.
+      - metavariable-regex:
+          metavariable: $RESULT
+          regex: >-
+            ^\\?(?:Drupal\\Core\\Access\\)?AccessResult::allowed\(\s*\)(?:\s*->\s*(?:addCacheContexts|addCacheTags|addCacheableDependency|cachePerPermissions|cachePerUser|setCacheMaxAge|mergeCacheMaxAge|setReason)\((?:[^()]|\([^()]*\))*\))*$
+      - focus-metavariable: $RESULT
+
+  - id: drupal-weak-random-for-secret
+    languages: [php]
+    severity: WARNING
+    message: >-
+      A value that looks like a secret (a token, password, key, nonce, salt or one-time code)
+      is built with a predictable random source: rand(), mt_rand(), uniqid(), lcg_value(),
+      str_shuffle() and array_rand() are not cryptographically secure, and uniqid() is derived
+      from the current time. Use `\Drupal\Component\Utility\Crypt::randomBytesBase64()`,
+      `random_bytes()` or `random_int()`; to derive a value from a secret, use
+      `Crypt::hmacBase64()` or `Crypt::hashBase64()` over random bytes.
+    metadata:
+      category: security
+      asvs: ["V11.5.1"]
+      cwe: ["CWE-338: Use of Cryptographically Weak Pseudo-Random Number Generator (PRNG)"]
+      owasp: ["A02:2021 - Cryptographic Failures"]
+      confidence: LOW
+      triage: >-
+        The rule judges by name only: the weak call is assigned to, appended to or stored
+        under a variable, property, array element, array key or setter key, passed to a
+        `set...()` method, or returned from a function, whose name contains token, secret,
+        password, passwd, pwd, pass, passcode, passphrase, nonce, salt, otp, pin or csrf (or
+        a compound such as `csrftoken` or `authtoken`), a key with a prefix such as api, private, secret or access
+        (`$api_key`; a bare `$key` is not reported), or a code with a prefix such as
+        verification, reset or coupon. True positive when the value guards access, is sent to
+        a user to prove who they are, or must not be guessed (a reset link, an API key, a
+        coupon). False positive when the name is misleading and the value only needs to be
+        unique or varied: a cache-busting suffix, a display order, sampling, a demo or test
+        value. random_int() and random_bytes() are not reported.
+      references:
+        - https://www.php.net/manual/en/function.mt-rand.php
+        - https://www.php.net/manual/en/function.uniqid.php
+        - https://api.drupal.org/api/drupal/core%21lib%21Drupal%21Component%21Utility%21Crypt.php/class/Crypt/10
+    patterns:
+      - pattern-either:
+          - pattern: $NAME = $VALUE;
+          - pattern: $NAME .= $VALUE;
+          - pattern: $NAME[] = $VALUE;
+          - pattern: "[..., $NAME => $VALUE, ...]"
+          - pattern: $OBJECT->set($NAME, $VALUE, ...)
+          - pattern: $OBJECT->setValue($NAME, $VALUE, ...)
+          # A setter named after the secret: `->setPassword($value)`.
+          - patterns:
+              - pattern: $OBJECT->$NAME($VALUE)
+              - metavariable-regex:
+                  metavariable: $NAME
+                  regex: ^set[A-Z_]
+          - pattern: |
+              function $NAME(...) { ... return $VALUE; }
+      # The last identifier of the name (`$token`, `$this->resetToken`, `$data['api_key']`,
+      # a setter key `'my_module.secret'`, a function `generatePassword`) holds one of the
+      # words as a word of its own: at the start, after `_` or another non-letter, or at a
+      # camelCase boundary, and not followed by a lower-case letter (`$tokenizer`, `$passed`
+      # and `$bypass` do not match). Unquoted subscripts after it are skipped (`$tokens[]`,
+      # `$passwords[$uid]`); a quoted key decides by itself. Lower-case compounds
+      # (`csrftoken`, `passphrase`) are listed. A plain `key` or `code` is too common to report, and
+      # `hash` names cache-busting and site identifiers far more often than secrets.
+      # The cheap name check runs before the pattern check on the value: in this order the
+      # rule costs a fraction of the time on a large code base.
+      - metavariable-regex:
+          metavariable: $NAME
+          regex: >-
+            ^(?:.*[^A-Za-z0-9_])?[A-Za-z0-9_]*?(?:(?<![A-Za-z])|(?<=[a-z0-9])(?=[A-Z]))(?:(?i:token|secret|password|passwd|pwd|pass|passcode|passphrase|nonce|salt|otp|pin|csrf)|(?i:csrf|auth|access|api|refresh|session|bearer|reset)(?i:token)|(?i:api|private|secret|access|auth|encryption|signing|hmac|license|session)_?(?i:key)|(?i:verification|verify|confirmation|confirm|activation|reset|auth|security|access|otp|sms|login|invite|invitation|coupon|voucher|promo|discount)_?(?i:code))(?:e?s)?(?![a-z])[A-Za-z0-9_]*(?:['"]\]?)?(?:\[[^'"\]]*\])*$
+      - metavariable-pattern:
+          metavariable: $VALUE
+          pattern-either:
+            - pattern: rand(...)
+            - pattern: mt_rand(...)
+            - pattern: uniqid(...)
+            - pattern: lcg_value()
+            - pattern: str_shuffle(...)
+            - pattern: array_rand(...)
+      - focus-metavariable: $VALUE
