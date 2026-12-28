@@ -231,6 +231,11 @@ class TaintFormFixture {
     // The id itself is still input.
     // ruleid: drupal-path-traversal-from-request
     readfile('/var/data/' . $fid);
+    // Another loader can return the input itself: not a sanitizer.
+    // ruleid: drupal-path-traversal-from-request
+    readfile($this->templateLoader->load($fid));
+    // ruleid: drupal-sqli-from-request
+    $this->database->query("SELECT 1 FROM {t} WHERE a = '" . Parser::load($request->query->get('q')) . "'");
     $term = \Drupal\taxonomy\Entity\Term::load($request->query->get('tid'));
     // ok: drupal-open-redirect-from-request
     return new TrustedRedirectResponse($term->field_link->uri);

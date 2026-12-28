@@ -88,11 +88,23 @@ rules:
       # An entity loaded by an id from the input: its fields come from the database, not from
       # the request (a field a user filled in earlier is stored input, which the pattern rules
       # such as #markup with a variable still see).
-      - pattern: $STORAGE->load(...)
-      - pattern: $STORAGE->loadMultiple(...)
-      - pattern: $STORAGE->loadByProperties(...)
-      - pattern: $CLASS::load(...)
-      - pattern: $CLASS::loadMultiple(...)
+      # Only an entity storage or an entity class: another ->load() (a template or file loader,
+      # a parser) may hand back the input itself.
+      - patterns:
+          - pattern-either:
+              - pattern: $STORAGE->load(...)
+              - pattern: $STORAGE->loadMultiple(...)
+              - pattern: $STORAGE->loadByProperties(...)
+          - metavariable-regex:
+              metavariable: $STORAGE
+              regex: '(?is).*storage(\(.*\))?$'
+      - patterns:
+          - pattern-either:
+              - pattern: $CLASS::load(...)
+              - pattern: $CLASS::loadMultiple(...)
+          - metavariable-regex:
+              metavariable: $CLASS
+              regex: '^(\\?([A-Za-z0-9_]+\\)*Entity\\[A-Za-z0-9_]+|Node|NodeType|Media|MediaType|Term|Vocabulary|File|User|Role|Comment|Paragraph|ParagraphsType|BlockContent|MenuLinkContent|Webform|WebformSubmission|Product|ProductVariation|Order|Store|PathAlias|Redirect)$'
     pattern-sinks:
       - patterns:
           - pattern: new TrustedRedirectResponse($URL, ...)
@@ -163,11 +175,23 @@ rules:
       # An entity loaded by an id from the input: its fields come from the database, not from
       # the request (a field a user filled in earlier is stored input, which the pattern rules
       # such as #markup with a variable still see).
-      - pattern: $STORAGE->load(...)
-      - pattern: $STORAGE->loadMultiple(...)
-      - pattern: $STORAGE->loadByProperties(...)
-      - pattern: $CLASS::load(...)
-      - pattern: $CLASS::loadMultiple(...)
+      # Only an entity storage or an entity class: another ->load() (a template or file loader,
+      # a parser) may hand back the input itself.
+      - patterns:
+          - pattern-either:
+              - pattern: $STORAGE->load(...)
+              - pattern: $STORAGE->loadMultiple(...)
+              - pattern: $STORAGE->loadByProperties(...)
+          - metavariable-regex:
+              metavariable: $STORAGE
+              regex: '(?is).*storage(\(.*\))?$'
+      - patterns:
+          - pattern-either:
+              - pattern: $CLASS::load(...)
+              - pattern: $CLASS::loadMultiple(...)
+          - metavariable-regex:
+              metavariable: $CLASS
+              regex: '^(\\?([A-Za-z0-9_]+\\)*Entity\\[A-Za-z0-9_]+|Node|NodeType|Media|MediaType|Term|Vocabulary|File|User|Role|Comment|Paragraph|ParagraphsType|BlockContent|MenuLinkContent|Webform|WebformSubmission|Product|ProductVariation|Order|Store|PathAlias|Redirect)$'
       - pattern: (int) $X
       - pattern: intval(...)
       - pattern: $DB->escapeField(...)
@@ -250,11 +274,23 @@ rules:
       # An entity loaded by an id from the input: its fields come from the database, not from
       # the request (a field a user filled in earlier is stored input, which the pattern rules
       # such as #markup with a variable still see).
-      - pattern: $STORAGE->load(...)
-      - pattern: $STORAGE->loadMultiple(...)
-      - pattern: $STORAGE->loadByProperties(...)
-      - pattern: $CLASS::load(...)
-      - pattern: $CLASS::loadMultiple(...)
+      # Only an entity storage or an entity class: another ->load() (a template or file loader,
+      # a parser) may hand back the input itself.
+      - patterns:
+          - pattern-either:
+              - pattern: $STORAGE->load(...)
+              - pattern: $STORAGE->loadMultiple(...)
+              - pattern: $STORAGE->loadByProperties(...)
+          - metavariable-regex:
+              metavariable: $STORAGE
+              regex: '(?is).*storage(\(.*\))?$'
+      - patterns:
+          - pattern-either:
+              - pattern: $CLASS::load(...)
+              - pattern: $CLASS::loadMultiple(...)
+          - metavariable-regex:
+              metavariable: $CLASS
+              regex: '^(\\?([A-Za-z0-9_]+\\)*Entity\\[A-Za-z0-9_]+|Node|NodeType|Media|MediaType|Term|Vocabulary|File|User|Role|Comment|Paragraph|ParagraphsType|BlockContent|MenuLinkContent|Webform|WebformSubmission|Product|ProductVariation|Order|Store|PathAlias|Redirect)$'
       - pattern: rawurlencode(...)
       - pattern: urlencode(...)
       - pattern: http_build_query(...)
@@ -351,11 +387,23 @@ rules:
       # An entity loaded by an id from the input: its fields come from the database, not from
       # the request (a field a user filled in earlier is stored input, which the pattern rules
       # such as #markup with a variable still see).
-      - pattern: $STORAGE->load(...)
-      - pattern: $STORAGE->loadMultiple(...)
-      - pattern: $STORAGE->loadByProperties(...)
-      - pattern: $CLASS::load(...)
-      - pattern: $CLASS::loadMultiple(...)
+      # Only an entity storage or an entity class: another ->load() (a template or file loader,
+      # a parser) may hand back the input itself.
+      - patterns:
+          - pattern-either:
+              - pattern: $STORAGE->load(...)
+              - pattern: $STORAGE->loadMultiple(...)
+              - pattern: $STORAGE->loadByProperties(...)
+          - metavariable-regex:
+              metavariable: $STORAGE
+              regex: '(?is).*storage(\(.*\))?$'
+      - patterns:
+          - pattern-either:
+              - pattern: $CLASS::load(...)
+              - pattern: $CLASS::loadMultiple(...)
+          - metavariable-regex:
+              metavariable: $CLASS
+              regex: '^(\\?([A-Za-z0-9_]+\\)*Entity\\[A-Za-z0-9_]+|Node|NodeType|Media|MediaType|Term|Vocabulary|File|User|Role|Comment|Paragraph|ParagraphsType|BlockContent|MenuLinkContent|Webform|WebformSubmission|Product|ProductVariation|Order|Store|PathAlias|Redirect)$'
       - pattern: Xss::filter(...)
       - pattern: Xss::filterAdmin(...)
       - pattern: Html::escape(...)
@@ -450,11 +498,23 @@ rules:
       # An entity loaded by an id from the input: its fields come from the database, not from
       # the request (a field a user filled in earlier is stored input, which the pattern rules
       # such as #markup with a variable still see).
-      - pattern: $STORAGE->load(...)
-      - pattern: $STORAGE->loadMultiple(...)
-      - pattern: $STORAGE->loadByProperties(...)
-      - pattern: $CLASS::load(...)
-      - pattern: $CLASS::loadMultiple(...)
+      # Only an entity storage or an entity class: another ->load() (a template or file loader,
+      # a parser) may hand back the input itself.
+      - patterns:
+          - pattern-either:
+              - pattern: $STORAGE->load(...)
+              - pattern: $STORAGE->loadMultiple(...)
+              - pattern: $STORAGE->loadByProperties(...)
+          - metavariable-regex:
+              metavariable: $STORAGE
+              regex: '(?is).*storage(\(.*\))?$'
+      - patterns:
+          - pattern-either:
+              - pattern: $CLASS::load(...)
+              - pattern: $CLASS::loadMultiple(...)
+          - metavariable-regex:
+              metavariable: $CLASS
+              regex: '^(\\?([A-Za-z0-9_]+\\)*Entity\\[A-Za-z0-9_]+|Node|NodeType|Media|MediaType|Term|Vocabulary|File|User|Role|Comment|Paragraph|ParagraphsType|BlockContent|MenuLinkContent|Webform|WebformSubmission|Product|ProductVariation|Order|Store|PathAlias|Redirect)$'
       - pattern: basename(...)
       - pattern: (int) $X
       - pattern: intval(...)
@@ -539,11 +599,23 @@ rules:
       # An entity loaded by an id from the input: its fields come from the database, not from
       # the request (a field a user filled in earlier is stored input, which the pattern rules
       # such as #markup with a variable still see).
-      - pattern: $STORAGE->load(...)
-      - pattern: $STORAGE->loadMultiple(...)
-      - pattern: $STORAGE->loadByProperties(...)
-      - pattern: $CLASS::load(...)
-      - pattern: $CLASS::loadMultiple(...)
+      # Only an entity storage or an entity class: another ->load() (a template or file loader,
+      # a parser) may hand back the input itself.
+      - patterns:
+          - pattern-either:
+              - pattern: $STORAGE->load(...)
+              - pattern: $STORAGE->loadMultiple(...)
+              - pattern: $STORAGE->loadByProperties(...)
+          - metavariable-regex:
+              metavariable: $STORAGE
+              regex: '(?is).*storage(\(.*\))?$'
+      - patterns:
+          - pattern-either:
+              - pattern: $CLASS::load(...)
+              - pattern: $CLASS::loadMultiple(...)
+          - metavariable-regex:
+              metavariable: $CLASS
+              regex: '^(\\?([A-Za-z0-9_]+\\)*Entity\\[A-Za-z0-9_]+|Node|NodeType|Media|MediaType|Term|Vocabulary|File|User|Role|Comment|Paragraph|ParagraphsType|BlockContent|MenuLinkContent|Webform|WebformSubmission|Product|ProductVariation|Order|Store|PathAlias|Redirect)$'
       - pattern: (int) $X
       - pattern: intval(...)
       - pattern: Html::escape(...)
