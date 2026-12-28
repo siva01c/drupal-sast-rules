@@ -30,7 +30,7 @@ rules:
       taint_assume_safe_indexes: true
     severity: ERROR
     message: >-
-      A request parameter becomes the target of a TrustedRedirectResponse, which allows
+      User input (a request parameter or a submitted form value) becomes the target of a TrustedRedirectResponse, which allows
       external hosts: anyone can send a link on your domain that lands on a hostile site.
       Redirect to a route (`$this->redirect('route.name')`), or check the URL with
       `UrlHelper::isExternal()` and an allow-list of hosts before using it.
@@ -97,7 +97,7 @@ rules:
       taint_assume_safe_indexes: true
     severity: ERROR
     message: >-
-      A request parameter reaches raw SQL (query(), queryRange(), where(), addExpression()). Use
+      User input (a request parameter or a submitted form value) reaches raw SQL (query(), queryRange(), where(), addExpression()). Use
       placeholders with an arguments array, or the condition() method of the query builder.
     metadata:
       category: security
@@ -174,7 +174,7 @@ rules:
       taint_assume_safe_indexes: true
     severity: ERROR
     message: >-
-      A request parameter becomes the URL of a server-side request. An attacker can make
+      User input (a request parameter or a submitted form value) becomes the URL of a server-side request. An attacker can make
       the server call internal services, cloud metadata addresses or other sites. Fetch only
       URLs you build from a fixed host, or check the scheme, host and resolved address
       against an allow-list first.
@@ -267,7 +267,7 @@ rules:
       taint_assume_safe_indexes: true
     severity: ERROR
     message: >-
-      A request parameter is placed in `#markup`, `#prefix`, `#suffix` or `#children` of a
+      User input (a request parameter or a submitted form value) is placed in `#markup`, `#prefix`, `#suffix` or `#children` of a
       render array. `#markup`, `#prefix` and `#suffix` pass only the admin XSS filter, which
       removes scripts but keeps most HTML (links, forms, images): the visitor's input becomes
       markup on your page. `#children` is not filtered at all. Use `#plain_text`, a `t()`
@@ -360,7 +360,7 @@ rules:
       taint_assume_safe_indexes: true
     severity: ERROR
     message: >-
-      A request parameter becomes a file path. `../` in it reaches files outside the intended
+      User input (a request parameter or a submitted form value) becomes a file path. `../` in it reaches files outside the intended
       directory. Reduce the value to a file name with basename(), and check the resolved path
       is inside the directory with realpath() and a prefix check.
     metadata:
@@ -441,7 +441,7 @@ rules:
       taint_assume_safe_indexes: true
     severity: ERROR
     message: >-
-      A request parameter becomes the text of a t() call. The text is not escaped (only the
+      User input (a request parameter or a submitted form value) becomes the text of a t() call. The text is not escaped (only the
       placeholder values are), so it reaches the page as HTML, and it is looked up in the
       translation catalogue. Pass a constant string and give the value as a placeholder:
       `$this->t('Results for @term', ['@term' => $term])`.
