@@ -1,11 +1,9 @@
 # Drupal SAST with Opengrep and the rules of siva01c/drupal-sast-rules.
 # Copy to `.github/workflows/drupal-sast.yml` of the Drupal project.
 #
-# The rules repository is public: no secret is needed. Only when RULES_REPO points to a
-# private copy of the rules, add a secret DRUPAL_SAST_RULES_TOKEN: a fine-grained token with
-# read access (contents: read) to that repository. A DRUPAL_SAST_RULES_TOKEN left over from
-# an earlier version of this file is still sent: delete the secret, or the job fails once the
-# token expires. Pin RULES_REF to a commit SHA so that a
+# Needs one secret, DRUPAL_SAST_RULES_TOKEN: a fine-grained token with read access
+# (contents: read) to the rules repository, while that repository is private. Remove the
+# `token:` line when the rules repository is public. Pin RULES_REF to a commit SHA so that a
 # change to the rules never changes a pipeline you did not touch.
 name: Drupal SAST
 
@@ -46,10 +44,7 @@ jobs:
           repository: ${{ env.RULES_REPO }}
           ref: ${{ env.RULES_REF }}
           path: .sast
-          # The job's own token reads a public repository; the secret only for a private copy.
-          # With a private copy and no secret (a pull request from a fork gets none), the
-          # checkout fails as if the repository did not exist: the secret is what is missing.
-          token: ${{ secrets.DRUPAL_SAST_RULES_TOKEN || github.token }}
+          token: ${{ secrets.DRUPAL_SAST_RULES_TOKEN }}
           persist-credentials: false   # the token is not kept in .sast/.git for later steps
 
       - name: Install Opengrep (pinned checksum)

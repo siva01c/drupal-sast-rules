@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Smoke tests for scan.sh and vendor.sh: the gate's exit codes and the guards of the copy.
+# Smoke tests for scan.sh, vendor.sh and install-opengrep.sh: the gate's exit codes, the guards
+# of the copy and the pinned engine checksums.
 # Needs an engine for scan.sh (OPENGREP_BIN, or .bin/opengrep from install-opengrep.sh).
 #
 #   scripts/test-scripts.sh
@@ -68,6 +69,23 @@ git -C "$D" add -- "--include=x.module"
 expect 1 "a file named like an option does not change the scan" scan "$D" --strict . 
 rm -f -- "$D/--exclude=*.module" "$D/--include=x.module"; git -C "$D" rm -q --cached -- "--exclude=*.module" "--include=x.module"
 expect 0 "an untracked .module file is not scanned in a checkout" scan "$D" --strict web/modules/custom/clean web/modules/custom/node_modules
+
+# --- install-opengrep.sh: every pinned platform has an asset and a checksum (no download)
+I="$HERE/scripts/install-opengrep.sh"
+"$I" --list > "$WORK/pins"
+for platform in Linux-x86_64 Linux-aarch64 Darwin-x86_64 Darwin-arm64; do
+  awk -v p="$platform" '$1 == p && $2 ~ /^opengrep_/ && $3 ~ /^[0-9a-f]{64}$/ { found = 1 } END { exit !found }' "$WORK/pins" \
+    && echo "ok   $platform is pinned with an asset and a SHA-256" \
+    || { echo "FAIL $platform has no asset or no SHA-256 in install-opengrep.sh --list"; fails=$((fails + 1)); }
+done
+[ "$(awk '{print $3}' "$WORK/pins" | sort -u | wc -l)" = "$(wc -l < "$WORK/pins")" ] \
+  && echo "ok   every pinned checksum is different" \
+  || { echo "FAIL two platforms share a checksum"; fails=$((fails + 1)); }
+expect 1 "install-opengrep.sh refuses an unpinned platform" env OPENGREP_PLATFORM=Linux-riscv64 "$I" "$WORK/og"
+grep -q 'no Opengrep binary pinned for Linux-riscv64' "$WORK/out" && echo "ok   the message names the platform" \
+  || { echo "FAIL the message does not name the platform"; fails=$((fails + 1)); }
+expect 1 "install-opengrep.sh wants a checksum for another version" env OPENGREP_VERSION=v0.0.0 "$I" "$WORK/og"
+[ ! -e "$WORK/og/opengrep" ] && echo "ok   nothing was downloaded" || { echo "FAIL a binary was left behind"; fails=$((fails + 1)); }
 
 # --- vendor.sh
 expect 0 "vendor.sh copies into a new directory"          "$HERE/scripts/vendor.sh" "$WORK/app/.sast"

@@ -1,43 +1,74 @@
 #!/usr/bin/env bash
-# Download the Opengrep release binary and check it against the pinned SHA-256.
+# Download the Opengrep release binary for this platform and check it against the pinned SHA-256.
 #
 #   scripts/install-opengrep.sh [DEST_DIR]        default DEST_DIR: ./.bin
+#   scripts/install-opengrep.sh --list            the pinned platforms, assets and checksums
 #
-# The pinned hash is that of the linux x86_64 binary of v2.2.0; its Sigstore signature was
-# verified against the release workflow identity of github.com/opengrep/opengrep on
-# 2026-12-23 (cosign verify-blob, certificate identity
-# https://github.com/opengrep/opengrep/.github/workflows/rolling-release.yml@refs/heads/main).
+# Pinned: v2.2.0 for Linux x86_64 and aarch64 and macOS x86_64 and arm64. Each hash is that
+# of the release asset, and its Sigstore signature was verified against the release workflow
+# identity of github.com/opengrep/opengrep (cosign verify-blob, certificate identity
+# https://github.com/opengrep/opengrep/.github/workflows/rolling-release.yml@refs/heads/main):
+# linux x86_64 on 2026-12-23, the others on 2026-12-28.
 # To use another version set OPENGREP_VERSION and OPENGREP_SHA256 together; with cosign
-# installed, the signature is checked too.
+# installed, the signature is checked too. OPENGREP_PLATFORM (`uname -s`-`uname -m`, for
+# example Linux-aarch64) picks the binary of another platform.
 set -euo pipefail
 
 VERSION="${OPENGREP_VERSION:-v2.2.0}"
+
+# PLATFORM ASSET SHA256 of v2.2.0, one line each.
+PINNED="\
+Linux-x86_64   opengrep_linux_x86      c5c4eaa125fb86348107e90faedee4fb8dfcd69b02eede3d035a7dd798e73a74
+Linux-aarch64  opengrep_linux_aarch64  135a399a546e555f386dec49fd66ccd4a569245d0e304b0109974c98d97470ca
+Darwin-x86_64  opengrep_osx_x86        764387bef0eab6ce0ce211c4e7c515530a772c1bd08c28e6863963bbe77035fc
+Darwin-arm64   opengrep_osx_arm64      d7883ca87e3f6370cf3c86719ac478c688bbc91a6a959b52ed513b4e55f26618"
+
+if [ "${1:-}" = "--list" ]; then
+  echo "$PINNED"
+  exit 0
+fi
+
+die() { echo "install-opengrep: $*" >&2; exit 1; }
+
+PLATFORM="${OPENGREP_PLATFORM:-$(uname -s)-$(uname -m)}"
+read -r _ ASSET SHA < <(echo "$PINNED" | awk -v p="$PLATFORM" '$1 == p') || true
+[ -n "${ASSET:-}" ] || die "no Opengrep binary pinned for $PLATFORM (pinned: $(echo "$PINNED" | awk '{print $1}' | tr '\n' ' ')); use the semgrep engine there"
+
 if [ -n "${OPENGREP_SHA256:-}" ]; then
   SHA256="$OPENGREP_SHA256"
 elif [ "$VERSION" = "v2.2.0" ]; then
-  SHA256="c5c4eaa125fb86348107e90faedee4fb8dfcd69b02eede3d035a7dd798e73a74"
+  SHA256="$SHA"
 else
-  echo "install-opengrep: no pinned checksum for $VERSION, set OPENGREP_SHA256" >&2
-  exit 1
+  die "no pinned checksum for $VERSION, set OPENGREP_SHA256"
 fi
 
-[ "$(uname -s)-$(uname -m)" = "Linux-x86_64" ] || {
-  echo "install-opengrep: only Linux x86_64 is pinned; use the semgrep engine elsewhere" >&2
-  exit 1
+# macOS has shasum, not sha256sum.
+sha256() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{print $1}'
+  elif command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | awk '{print $1}'
+  else die "neither sha256sum nor shasum found"
+  fi
 }
 
 DEST="${1:-.bin}"
 BASE="https://github.com/opengrep/opengrep/releases/download/$VERSION"
 mkdir -p "$DEST"
-curl -fsSL -o "$DEST/opengrep" "$BASE/opengrep_linux_x86"
-echo "$SHA256  $DEST/opengrep" | sha256sum -c - || { rm -f "$DEST/opengrep"; echo "install-opengrep: checksum mismatch" >&2; exit 1; }
+curl -fsSL -o "$DEST/opengrep" "$BASE/$ASSET"
+if [ "$(sha256 "$DEST/opengrep")" != "$SHA256" ]; then
+  rm -f "$DEST/opengrep"
+  die "checksum mismatch for $ASSET"
+fi
+echo "$DEST/opengrep: $ASSET, SHA-256 OK"
 chmod +x "$DEST/opengrep"
 
 if command -v cosign >/dev/null 2>&1; then
-  curl -fsSL -o "$DEST/opengrep.sig" "$BASE/opengrep_linux_x86.sig"
-  curl -fsSL -o "$DEST/opengrep.cert" "$BASE/opengrep_linux_x86.cert"
+  curl -fsSL -o "$DEST/opengrep.sig" "$BASE/$ASSET.sig"
+  curl -fsSL -o "$DEST/opengrep.cert" "$BASE/$ASSET.cert"
   cosign verify-blob "$DEST/opengrep" --certificate "$DEST/opengrep.cert" --signature "$DEST/opengrep.sig" \
     --certificate-identity "https://github.com/opengrep/opengrep/.github/workflows/rolling-release.yml@refs/heads/main" \
     --certificate-oidc-issuer https://token.actions.githubusercontent.com
 fi
-"$DEST/opengrep" --version
+# Only a binary built for this machine runs; one fetched for another platform is not started.
+if [ -z "${OPENGREP_PLATFORM:-}" ]; then
+  "$DEST/opengrep" --version
+fi
