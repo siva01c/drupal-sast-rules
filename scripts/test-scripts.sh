@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Smoke tests for scan.sh, vendor.sh and install-opengrep.sh: the gate's exit codes, the guards
 # of the copy and the pinned engine checksums.
-# Needs an engine for scan.sh (OPENGREP_BIN, or .bin/opengrep from install-opengrep.sh).
+# Needs an engine for scan.sh (OPENGREP_BIN, or .bin/opengrep from install-opengrep.sh; with
+# ENGINE=semgrep, semgrep on PATH or SEMGREP_BIN).
 #
 #   scripts/test-scripts.sh
 set -euo pipefail
@@ -88,6 +89,141 @@ grep -q 'themes/custom/demo/js/demo.js:4' "$WORK/out" && echo "ok   the finding 
   || { echo "FAIL the finding does not name demo.js"; fails=$((fails + 1)); }
 ! grep -qE 'demo\.min\.js|dist/demo\.js' "$WORK/out" && echo "ok   minified and built files are skipped" \
   || { echo "FAIL a minified or built file was scanned"; fails=$((fails + 1)); }
+# --- scan.sh: routing files with non-ASCII text. The engine's YAML parser fails on `ř` in single
+# quotes; scan.sh scans an ASCII copy and reports under the original path, in every output.
+Y="$WORK/routing"
+mkdir -p "$Y/web/modules/custom/demo" "$Y/web/modules/custom/plain" "$Y/web/modules/custom/broken" \
+  "$Y/web/modules/custom/tests"
+route() {  # route FILE TITLE [METHODS]: a public route, state-changing unless METHODS says otherwise
+  printf "demo.overview:\n  path: '/demo/overview'\n  defaults:\n    _title: %s\n  requirements:\n    _access: 'TRUE'\n  methods: %s\n" \
+    "$2" "${3:-[POST]}" > "$1"
+}
+route "$Y/web/modules/custom/demo/demo.routing.yml" "'Přehled článků'"
+# Parses as it is (a plain value that starts with `Č`, which the parser accepts): its copy must
+# not add a second finding.
+route "$Y/web/modules/custom/plain/plain.routing.yml" "Č nebo Ř"
+# A route name that starts with a non-ASCII letter and a space: keys stay as they are in the
+# copy (as `? admin...` it would be a YAML complex key and lose the route).
+mkdir -p "$Y/web/modules/custom/key"
+printf "%s admin.overview:\n  path: '/admin/demo'\n  defaults:\n    _title: 'Přehled článků'\n  requirements:\n    _access: 'TRUE'\n" \
+  "č" > "$Y/web/modules/custom/key/key.routing.yml"
+# Two route names that differ only in a non-ASCII letter: both routes stay in the copy. A route
+# name that starts with one does not parse either; names stay as they are, so the error stands.
+mkdir -p "$Y/web/modules/custom/names" "$Y/web/modules/custom/anchor" "$Y/web/modules/custom/qkey"
+{ route /dev/stdout "'Přehled článků'"; route /dev/stdout "'Přehled'"; } \
+  | sed '1s/^demo.overview/demo.overview_č/; 8s/^demo.overview/demo.overview_ř/' > "$Y/web/modules/custom/names/names.routing.yml"
+mkdir -p "$Y/web/modules/custom/lead"
+route "$Y/web/modules/custom/lead/lead.routing.yml" "'Přehled článků'"
+sed -i '1s/^demo/řx/' "$Y/web/modules/custom/lead/lead.routing.yml"
+# A non-ASCII anchor or a quoted key with non-ASCII text: no copy, the parse error stands.
+route "$Y/web/modules/custom/anchor/anchor.routing.yml" "'Přehled článků'"
+sed -i '1s/^demo.overview:/demo.overview: \&čx/' "$Y/web/modules/custom/anchor/anchor.routing.yml"
+route "$Y/web/modules/custom/qkey/qkey.routing.yml" "'Přehled článků'"
+sed -i "1s/^demo.overview:/'čx.overview':/" "$Y/web/modules/custom/qkey/qkey.routing.yml"
+# Broken YAML: neither the file nor its copy parses.
+route "$Y/web/modules/custom/broken/broken.routing.yml" "'Přehled článků'" "[POST"
+route "$Y/web/modules/custom/tests/ignored.routing.yml" "'Přehled článků'"
+# U+2028 is a line break for YAML: replaced by a letter it would join two lines, so there is no copy.
+mkdir -p "$Y/web/modules/custom/linesep"
+route "$Y/web/modules/custom/linesep/linesep.routing.yml" "'Přehled$(printf '\342\200\250')článků'"
+mkdir -p "$Y/web/modules/custom/clean"   # no finding: the scan reaches one file
+printf "clean.page:\n  path: '/clean'\n  requirements:\n    _permission: 'access content'\n" > "$Y/web/modules/custom/clean/clean.routing.yml"
+printf 'tests/\n' > "$Y/.semgrepignore"
+git -C "$Y" init -q
+git -C "$Y" add -A
+DEMO=web/modules/custom/demo/demo.routing.yml
+only_original() {  # only_original FILE: every mention of the routing file is its original path
+  if grep -o '"[^"]*demo\.routing\.yml[^"]*"' "$1" | grep -qv "^\"$DEMO"; then
+    echo "FAIL $(basename "$1") names demo.routing.yml under another path"; fails=$((fails + 1))
+  elif grep -q "\"$DEMO\"" "$1"; then
+    echo "ok   $(basename "$1") reports the original path only"
+  else
+    echo "FAIL $(basename "$1") does not name $DEMO"; fails=$((fails + 1))
+  fi
+}
+expect 1 "a Czech routing file is scanned (--fail-on warning)" \
+  scan "$Y" --strict --fail-on warning --format sarif --output "$WORK/routing.sarif" web/modules/custom/demo
+grep -qE "WARNING +$DEMO:1 +drupal-route-public-state-changing" "$WORK/out" \
+  && echo "ok   the finding names the original path" \
+  || { echo "FAIL the finding does not name $DEMO"; fails=$((fails + 1)); }
+only_original "$WORK/routing.sarif"
+expect 0 "a Czech routing file passes --strict"           scan "$Y" --strict web/modules/custom/demo
+expect 1 "the GitLab SAST report of a Czech routing file" \
+  scan "$Y" --fail-on warning --format gitlab-sast --output "$WORK/routing.gl.json" web/modules/custom/demo
+only_original "$WORK/routing.gl.json"
+# Fingerprints, ids and `cve` come from the original, not from the temporary copy's path.
+scan "$Y" --fail-on none --format sarif --output "$WORK/routing2.sarif" web/modules/custom/demo >/dev/null 2>&1
+scan "$Y" --fail-on none --format gitlab-sast --output "$WORK/routing2.gl.json" web/modules/custom/demo >/dev/null 2>&1
+python3 -I -c '
+import json, sys
+a, b, c, d = (json.load(open(f)) for f in sys.argv[1:5])
+sys.exit(not (a["runs"][0]["results"] == b["runs"][0]["results"] and c["vulnerabilities"] == d["vulnerabilities"]))
+' "$WORK/routing.sarif" "$WORK/routing2.sarif" "$WORK/routing.gl.json" "$WORK/routing2.gl.json" \
+  && echo "ok   a second scan gives the same SARIF results and GitLab vulnerabilities" \
+  || { echo "FAIL the reports change from one scan to the next"; fails=$((fails + 1)); }
+expect 1 "the JSON report of a Czech routing file" \
+  scan "$Y" --fail-on warning --format json --output "$WORK/routing.json" web/modules/custom/demo
+only_original "$WORK/routing.json"
+expect 1 "a routing file that parses as it is" \
+  scan "$Y" --strict --fail-on warning --format json --output "$WORK/plain.json" web/modules/custom/plain
+python3 -I -c 'import json, sys; d = json.load(open(sys.argv[1])); sys.exit(not (len(d["results"]) == 2 and not d["errors"]))' \
+  "$WORK/plain.json" && echo "ok   each finding once, no error from the copy" \
+  || { echo "FAIL duplicate findings or an error from the copy"; fails=$((fails + 1)); }
+expect 1 "a route name with a non-ASCII letter and a space keeps its route" \
+  scan "$Y" --strict web/modules/custom/key
+grep -qE "ERROR +web/modules/custom/key/key.routing.yml:1 +drupal-route-public-access-on-admin-path" "$WORK/out" \
+  && echo "ok   the /admin finding names the original path" \
+  || { echo "FAIL the /admin route of key.routing.yml was not reported"; fails=$((fails + 1)); }
+expect 1 "two route names that differ in a non-ASCII letter" \
+  scan "$Y" --strict --fail-on warning --format json --output "$WORK/names.json" web/modules/custom/names
+python3 -I -c '
+import json, sys
+d = json.load(open(sys.argv[1]))
+lines = sorted(r["start"]["line"] for r in d["results"] if r["check_id"].endswith("drupal-route-public-state-changing"))
+sys.exit(lines != [1, 8] or bool(d["errors"]))
+' "$WORK/names.json" && echo "ok   both routes are reported" \
+  || { echo "FAIL a route was lost in the copy"; fails=$((fails + 1)); }
+noted() {  # noted FILE: the scan names FILE as not seen by the routing rules
+  grep -q "note: $1 did not parse.*the routing rules did not see it" "$WORK/out" && echo "ok   the note names $(basename "$1")" \
+    || { echo "FAIL no note that the routing rules did not see $1"; fails=$((fails + 1)); }
+}
+expect 2 "a route name that starts with a non-ASCII letter keeps its parse error" \
+  scan "$Y" --strict --fail-on warning web/modules/custom/lead
+noted web/modules/custom/lead/lead.routing.yml
+expect 2 "no copy of a routing file with a non-ASCII anchor" \
+  scan "$Y" --strict --fail-on warning web/modules/custom/anchor
+noted web/modules/custom/anchor/anchor.routing.yml
+expect 2 "no copy of a routing file with a non-ASCII quoted key" \
+  scan "$Y" --strict --fail-on warning web/modules/custom/qkey
+noted web/modules/custom/qkey/qkey.routing.yml
+expect 2 "a routing file that does not parse even as a copy fails --strict" \
+  scan "$Y" --strict --format json --output "$WORK/broken.json" web/modules/custom/broken
+python3 -I -c 'import json, sys; d = json.load(open(sys.argv[1])); sys.exit([e.get("path") for e in d["errors"]] != [sys.argv[2]])' \
+  "$WORK/broken.json" web/modules/custom/broken/broken.routing.yml && echo "ok   one error, under the original path" \
+  || { echo "FAIL the error is missing, doubled or under another path"; fails=$((fails + 1)); }
+expect 2 "no copy of a routing file with a YAML line break (U+2028)" \
+  scan "$Y" --strict --format json --output "$WORK/linesep.json" web/modules/custom/linesep
+python3 -I -c 'import json, sys; d = json.load(open(sys.argv[1])); sys.exit([e.get("path") for e in d["errors"]] != [sys.argv[2]] or bool(d["results"]))' \
+  "$WORK/linesep.json" web/modules/custom/linesep/linesep.routing.yml && echo "ok   its error stands, under the original path" \
+  || { echo "FAIL a copy was scanned, or the error is missing"; fails=$((fails + 1)); }
+noted web/modules/custom/linesep/linesep.routing.yml
+# A copy the engine does not report as scanned proves nothing: the original's error stands.
+# This wrapper runs the engine without the copies (scan.sh creates them under TMPDIR).
+mkdir -p "$WORK/tmp"
+if [ "${ENGINE:-opengrep}" = semgrep ]; then REAL="${SEMGREP_BIN:-$(command -v semgrep)}"; else REAL="$OPENGREP_BIN"; fi
+cat > "$WORK/skip-copies" <<EOF
+#!/usr/bin/env bash
+args=(); for a in "\$@"; do case "\$a" in "$WORK/tmp"/*) ;; *) args+=("\$a") ;; esac; done
+exec "$REAL" "\${args[@]}"
+EOF
+chmod +x "$WORK/skip-copies"
+TMPDIR="$WORK/tmp" OPENGREP_BIN="$WORK/skip-copies" SEMGREP_BIN="$WORK/skip-copies" \
+  expect 2 "a copy the engine did not scan does not replace the original's error" \
+  scan "$Y" --strict web/modules/custom/demo
+grep -q 'routing rules did not see it' "$WORK/out" && echo "ok   the note names the file" \
+  || { echo "FAIL no note about the file the routing rules did not see"; fails=$((fails + 1)); }
+expect 0 "a Czech routing file in .semgrepignore is not scanned" \
+  scan "$Y" --strict --fail-on warning web/modules/custom/tests web/modules/custom/clean
 
 # --- install-opengrep.sh: every pinned platform has an asset and a checksum (no download)
 I="$HERE/scripts/install-opengrep.sh"
