@@ -70,6 +70,69 @@ expect 1 "a file named like an option does not change the scan" scan "$D" --stri
 rm -f -- "$D/--exclude=*.module" "$D/--include=x.module"; git -C "$D" rm -q --cached -- "--exclude=*.module" "--include=x.module"
 expect 0 "an untracked .module file is not scanned in a checkout" scan "$D" --strict web/modules/custom/clean web/modules/custom/node_modules
 
+# --- scan.sh --interfile: request input read in a controller reaches raw SQL in a service class
+# in another file. Only the interfile run follows it; a .module file stays outside the call graph.
+X="$WORK/interfile"
+M="$X/web/modules/custom/demo"
+mkdir -p "$M/src/Controller"
+cat > "$M/src/Controller/DemoController.php" <<'PHP'
+<?php
+
+namespace Drupal\demo\Controller;
+
+use Drupal\demo\Finder;
+use Symfony\Component\HttpFoundation\Request;
+
+class DemoController {
+
+  public function __construct(protected Finder $finder) {}
+
+  public function search(Request $request) {
+    $name = $request->query->get('name');
+    return $this->finder->lookup($name);
+  }
+
+}
+PHP
+cat > "$M/src/Finder.php" <<'PHP'
+<?php
+
+namespace Drupal\demo;
+
+use Drupal\Core\Database\Connection;
+
+class Finder {
+
+  public function __construct(protected Connection $database) {}
+
+  public function lookup($name) {
+    return $this->database->query("SELECT nid FROM {node_field_data} WHERE title = '" . $name . "'")->fetchCol();
+  }
+
+}
+PHP
+printf '<?php\nfunction demo_ok() {\n  return 1;\n}\n' > "$M/demo.module"
+git -C "$X" init -q
+git -C "$X" add -A
+expect 1 "scan.sh without --interfile (the concatenation rule fires)" scan "$X" --strict web/modules/custom
+! grep -q 'Finder.php:12  drupal-sqli-from-request' "$WORK/out" && echo "ok   the per-file scan does not follow the controller into the service" \
+  || { echo "FAIL the per-file scan reported the cross-file flow"; fails=$((fails + 1)); }
+expect 1 "scan.sh --interfile reports the cross-file flow" scan "$X" --interfile --strict web/modules/custom
+grep -q 'Finder.php:12  drupal-sqli-from-request' "$WORK/out" && echo "ok   the finding is the service's query, reached from the controller" \
+  || { echo "FAIL --interfile did not follow the controller into the service"; fails=$((fails + 1)); }
+grep -q 'note: interfile: .*absent from the interfile graph: web/modules/custom/demo/demo.module' "$WORK/out" \
+  && echo "ok   a .module file outside the call graph is a note, not a parse problem" \
+  || { echo "FAIL no note about the .module file outside the call graph"; fails=$((fails + 1)); }
+expect 0 "scan.sh --interfile --fail-on none reports without failing" scan "$X" --interfile --fail-on none web/modules/custom
+expect 1 "scan.sh --interfile-depth 0 stops before the service (not an engine error)" scan "$X" --interfile --interfile-depth 0 --strict web/modules/custom
+! grep -q 'Finder.php:12  drupal-sqli-from-request' "$WORK/out" && grep -q 'note: interfile: rule drupal-sqli-from-request: the interfile search stopped at depth 0' "$WORK/out" \
+  && echo "ok   --interfile-depth reaches the engine; the depth limit is a note" \
+  || { echo "FAIL --interfile-depth 0 still followed the call, or the depth note is missing"; fails=$((fails + 1)); }
+expect 2 "scan.sh --interfile refuses the Semgrep engine" scan "$X" --interfile --engine semgrep web/modules/custom
+grep -q 'needs --engine opengrep' "$WORK/out" && echo "ok   the message names the engine" \
+  || { echo "FAIL the refusal does not say why"; fails=$((fails + 1)); }
+expect 2 "scan.sh --interfile-depth needs --interfile" scan "$X" --interfile-depth 2 web/modules/custom
+
 # --- install-opengrep.sh: every pinned platform has an asset and a checksum (no download)
 I="$HERE/scripts/install-opengrep.sh"
 "$I" --list > "$WORK/pins"

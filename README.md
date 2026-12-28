@@ -46,8 +46,8 @@ docker run --rm -v "$PWD:/work" -v /path/to/drupal-sast-rules:/rules:ro -w /work
 
 | | File | What it does |
 | --- | --- | --- |
-| GitHub Actions | [ci/github/drupal-sast.yml](ci/github/drupal-sast.yml) | checks out the rules at a pinned ref, installs Opengrep, scans, uploads the SARIF report as an artifact and to code scanning |
-| GitLab CI | [ci/gitlab/drupal-sast.gitlab-ci.yml](ci/gitlab/drupal-sast.gitlab-ci.yml) | fetches the rules at a pinned ref, installs Opengrep, scans, publishes the GitLab SAST report |
+| GitHub Actions | [ci/github/drupal-sast.yml](ci/github/drupal-sast.yml) | checks out the rules at a pinned ref, installs Opengrep, scans, uploads the SARIF report as an artifact and to code scanning; on the weekly schedule a second job adds a report-only [interfile](#interfile-analysis-opengrep-report-only) scan |
+| GitLab CI | [ci/gitlab/drupal-sast.gitlab-ci.yml](ci/gitlab/drupal-sast.gitlab-ci.yml) | fetches the rules at a pinned ref, installs Opengrep, scans, publishes the GitLab SAST report; in scheduled pipelines a second job adds a report-only [interfile](#interfile-analysis-opengrep-report-only) scan |
 
 Both fail the pipeline on an `ERROR` finding and, with `--strict`, when the engine could not fully analyse a file (a parse error or a timeout). They pass `--disable-nosem`, so a `nosemgrep` comment in the scanned code does not silence a finding (see [Limits](#limits) for what a pull request can still do). On a real project the first run usually names a few files that never parse (some Drupal config YAML): put them in `.semgrepignore`. `scan.sh` run by hand does not fail on parse problems unless you pass `--strict`; it prints them. The jobs
 fetch this public repository without a token; `DRUPAL_SAST_RULES_TOKEN` is needed only when
@@ -146,6 +146,55 @@ what these rules are for and where they are noisy:
 - `drupal-http-client-url-not-constant` (10, info) is an audit rule: add the project's own URL
   guard as a `pattern-not-inside` in a project copy to see only unguarded requests.
 
+## Interfile analysis (Opengrep, report only)
+
+The taint rules follow input inside one function. `scripts/scan.sh --interfile` also follows it
+across methods and files: request input read in a controller and passed to a service is
+followed into the service method, and a raw SQL query there is reported (at the query, with the
+controller's line as the source). It runs Opengrep with `--enable-interfile`; the six taint rules
+carry `options.taint_interfile: true`, which takes effect only with that flag.
+`--interfile-depth N` (or `INTERFILE_DEPTH`) sets how long a chain of calls is followed
+(Opengrep's default is 3, `-1` removes the limit).
+
+```bash
+scripts/scan.sh --interfile --fail-on none --format sarif --output interfile.sarif web/modules/custom
+```
+
+- **Opengrep only.** Semgrep CE has no cross-file analysis: `--interfile --engine semgrep` stops
+  with exit 2. Semgrep CE accepts the rule option and ignores it.
+- **A report, not a gate.** The CI examples run it on the schedule only, with `--fail-on none`,
+  and keep its report as a separate artifact. The pull request gate is unchanged.
+- **Its findings are not comparable with the gate's.** It adds cross-file flows, and it drops
+  the taint findings inside `.module`, `.install`, `.inc`, `.theme`, `.profile` and `.engine`
+  files: Opengrep builds its call graph from the files it recognises as PHP by extension, so
+  those files are not in it, and in an interfile run the taint rules do not run on them (every
+  other rule does). `scan.sh` lists them in a `note: interfile:` line. The gate scans them per
+  file as before, so run both.
+- **What it can follow.** A call it can resolve: a method of an object whose class is known from
+  a typed constructor parameter or property (`protected Finder $finder`), a static call
+  (`Util::run($x)`), a function defined in a `.php` file. A service fetched by name
+  (`\Drupal::service('my.finder')->find($x)`) is not resolved. A procedural hook in a
+  `.module` file is outside the call graph; a hook class under `src/Hook/` (Drupal 11.1+) is
+  in it.
+- A rule whose search stopped at the depth limit, and the files outside the call graph, are
+  printed as `note: interfile:` lines; they are not parse problems and `--strict` does not fail
+  on them. A sink is reported only in the scanned paths: a flow into a class outside them (a
+  contrib module) is not.
+- Without `--interfile`, Opengrep prints one warning per scan that names the rules with the
+  option ("interfile mode not enabled"). It changes nothing: those rules run per file, as
+  before.
+
+Measured on two real Drupal 10 projects (custom modules and themes; Opengrep 2.2.0, a 12-thread
+machine, at least four runs of each): one with 29 `.php` files and 8 `.module`/`.install`/`.theme`
+files, one with 126 and 25. The interfile scan took 2.5-5 s instead of 1.3-2.4 s, and 7-10 s
+instead of 4-6 s; the peak memory was 0.35-0.5 GB in both modes, with no measurable difference.
+It reported exactly the same findings as the per-file scan on both projects (16 and 47), none
+added and none lost, at depths 1, 3, 5, 10 and unlimited: the interfile analysis found no
+cross-file flow to one of the rules' sinks there, and none of their `.module` files had a taint
+finding to lose. So the interfile run is cheap on code of this size, but it found nothing the
+gate had not. Expect the cost to grow with the size of the call graph and the depth, and
+measure your own project before scheduling it.
+
 ## Writing and testing rules
 
 1. Put the rule in the file for its language, with `metadata.triage` (what to check before
@@ -174,7 +223,8 @@ Things that cost time here:
   `scan.sh` passes those files explicitly (with `--scan-unknown-extensions`) and applies
   `.semgrepignore` to them itself. Call the engine directly and they are not scanned.
 - Taint rules follow data inside one function. A value read in a controller and passed to a
-  service is not followed into the service.
+  service is not followed into the service, except in an
+  [interfile](#interfile-analysis-opengrep-report-only) scan on Opengrep.
 - A static call written with the fully-qualified class name
   (`\Drupal\Component\Utility\Html::escape()`) is not matched by a pattern with the short name
   (`Html::escape(...)`): list both.

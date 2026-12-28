@@ -15,8 +15,11 @@
 #
 # Taint tracking follows assignments and function arguments inside one function. It does not
 # follow data across methods or files: input read in a controller and passed to a service is
-# not followed into the service (run with `--enable-interfile` on Opengrep for that, rules
-# need `interfile: true`; not enabled here).
+# not followed into the service. Every rule here carries `options.taint_interfile: true`, which
+# takes effect only when Opengrep runs with `--enable-interfile` (`scripts/scan.sh --interfile`,
+# a report-only run): then a flow into a service method in another file is followed. Without
+# the flag Opengrep runs the rule per file as before (and prints one warning that lists such
+# rules); Semgrep CE accepts the option and has no interfile analysis.
 #
 # Tests: rules/drupal-php-taint.php holds `ruleid:` / `ok:` fixtures.
 #   semgrep --test rules/
@@ -28,6 +31,8 @@ rules:
     options:
       # $map[$tainted_key] reads a value from the map, not the key: do not carry taint through an index.
       taint_assume_safe_indexes: true
+      # Cross-file taint with `scan.sh --interfile` (Opengrep only); without it the rule runs per file.
+      taint_interfile: true
     severity: ERROR
     message: >-
       User input (a request parameter or a submitted form value) becomes the target of a TrustedRedirectResponse, which allows
@@ -116,6 +121,8 @@ rules:
     options:
       # $map[$tainted_key] reads a value from the map, not the key: do not carry taint through an index.
       taint_assume_safe_indexes: true
+      # Cross-file taint with `scan.sh --interfile` (Opengrep only); without it the rule runs per file.
+      taint_interfile: true
     severity: ERROR
     message: >-
       User input (a request parameter or a submitted form value) reaches raw SQL (query(), queryRange(), where(), addExpression()). Use
@@ -213,6 +220,8 @@ rules:
     options:
       # $map[$tainted_key] reads a value from the map, not the key: do not carry taint through an index.
       taint_assume_safe_indexes: true
+      # Cross-file taint with `scan.sh --interfile` (Opengrep only); without it the rule runs per file.
+      taint_interfile: true
     severity: ERROR
     message: >-
       User input (a request parameter or a submitted form value) becomes the URL of a server-side request. An attacker can make
@@ -326,6 +335,8 @@ rules:
     options:
       # $map[$tainted_key] reads a value from the map, not the key: do not carry taint through an index.
       taint_assume_safe_indexes: true
+      # Cross-file taint with `scan.sh --interfile` (Opengrep only); without it the rule runs per file.
+      taint_interfile: true
     severity: ERROR
     message: >-
       User input (a request parameter or a submitted form value) is placed in `#markup`, `#prefix`, `#suffix` or `#children` of a
@@ -439,6 +450,8 @@ rules:
     options:
       # $map[$tainted_key] reads a value from the map, not the key: do not carry taint through an index.
       taint_assume_safe_indexes: true
+      # Cross-file taint with `scan.sh --interfile` (Opengrep only); without it the rule runs per file.
+      taint_interfile: true
     severity: ERROR
     message: >-
       User input (a request parameter or a submitted form value) becomes a file path. `../` in it reaches files outside the intended
@@ -540,6 +553,8 @@ rules:
     options:
       # $map[$tainted_key] reads a value from the map, not the key: do not carry taint through an index.
       taint_assume_safe_indexes: true
+      # Cross-file taint with `scan.sh --interfile` (Opengrep only); without it the rule runs per file.
+      taint_interfile: true
     severity: ERROR
     message: >-
       User input (a request parameter or a submitted form value) becomes the text of a t() call. The text is not escaped (only the

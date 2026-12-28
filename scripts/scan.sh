@@ -22,6 +22,12 @@
 #   --strict                    also fail (exit 2) when the engine could not fully analyse a file
 #                               (parse errors); without it only fatal engine errors and a scan that
 #                               reached no file at all stop the job, parse problems are printed
+#   --interfile                 Opengrep only: the taint rules also follow input across files and
+#                               methods (a controller into a service; --enable-interfile). For a
+#                               scheduled report with --fail-on none, not for the gate: slower, and
+#                               its findings differ from a per-file scan's (README, Interfile)
+#   --interfile-depth N         with --interfile: call chain depth, -1 for no limit (Opengrep's
+#                               default: 3); INTERFILE_DEPTH applies to --interfile runs only
 #   PATH...                     what to scan; default: web/modules/custom web/themes/custom
 #                               (Drupal 10 recommended-project layout; DRUPAL_PATHS overrides)
 #
@@ -42,8 +48,11 @@ PATHS=()
 STRICT=0
 NOSEM=0
 KNOWN_PARTIAL=""
+INTERFILE=0
+INTERFILE_DEPTH="${INTERFILE_DEPTH:-}"
+DEPTH_GIVEN=0
 
-usage() { sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,37p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 die() { echo "scan.sh: $*" >&2; exit 2; }
 
 while [ "$#" -gt 0 ]; do
@@ -56,6 +65,8 @@ while [ "$#" -gt 0 ]; do
     --exclude) EXCLUDES+=(--exclude "${2:?}"); shift 2 ;;
     --strict) STRICT=1; shift ;;
     --disable-nosem) NOSEM=1; shift ;;
+    --interfile) INTERFILE=1; shift ;;
+    --interfile-depth) INTERFILE_DEPTH="${2:?}"; DEPTH_GIVEN=1; shift 2 ;;
     --known-partial) KNOWN_PARTIAL="${2:?}"; [ -r "$KNOWN_PARTIAL" ] || die "cannot read $KNOWN_PARTIAL"; shift 2 ;;
     -h|--help) usage ;;
     --*) die "unknown option $1" ;;
@@ -69,6 +80,11 @@ if [ "${#PATHS[@]}" -eq 0 ]; then
 fi
 [ -d "$RULES" ] || die "rules directory not found: $RULES"
 case "$FAIL_ON" in error|warning|info|none) ;; *) die "--fail-on must be error, warning, info or none" ;; esac
+# INTERFILE_DEPTH in the environment applies to --interfile runs only; the option without it is a mistake.
+[ "$DEPTH_GIVEN" = 1 ] && [ "$INTERFILE" = 0 ] && die "--interfile-depth needs --interfile"
+if [ "$INTERFILE" = 1 ] && [ -n "$INTERFILE_DEPTH" ]; then
+  [[ "$INTERFILE_DEPTH" =~ ^-?[0-9]+$ ]] || die "--interfile-depth must be a whole number (-1: no limit)"
+fi
 
 case "$ENGINE" in
   # Never a path relative to the current directory: that would run whatever a scanned
@@ -77,11 +93,18 @@ case "$ENGINE" in
   semgrep)  BIN="${SEMGREP_BIN:-$(command -v semgrep || true)}" ;;
   *) die "--engine must be opengrep or semgrep" ;;
 esac
+[ "$INTERFILE" = 1 ] && [ "$ENGINE" != opengrep ] \
+  && die "--interfile needs --engine opengrep: Semgrep CE has no cross-file (interfile) analysis"
 [ -x "${BIN:-}" ] || die "$ENGINE binary not found (opengrep: scripts/install-opengrep.sh)"
 
 ARGS=(scan --config "$RULES")
 [ "$ENGINE" = semgrep ] && ARGS+=(--metrics=off --disable-version-check)
 [ "$NOSEM" = 1 ] && ARGS+=(--disable-nosem)
+# Interfile needs the flag and `options.taint_interfile: true` in a rule (the taint rules have it).
+if [ "$INTERFILE" = 1 ]; then
+  ARGS+=(--enable-interfile)
+  [ -n "$INTERFILE_DEPTH" ] && ARGS+=(--interfile-depth="$INTERFILE_DEPTH")
+fi
 
 # Existing paths only: a project without a theme directory is not an error.
 SCAN=()
@@ -164,7 +187,7 @@ esac
 [ "$FORMAT" = json ] && cp "$JSON" "$OUTPUT"
 
 python3 -I - "$JSON" "$FAIL_ON" "$STRICT" "$KNOWN_PARTIAL" <<'PY'
-import collections, json, sys
+import collections, json, re, sys
 data = json.load(open(sys.argv[1]))
 strict = sys.argv[3] == "1"
 errors = data.get("errors", [])
@@ -186,6 +209,20 @@ if sys.argv[4]:
             print(f"scan.sh: {sys.argv[4]}:{number}: expected `PATH :: ERROR TYPE`", file=sys.stderr)
             sys.exit(2)
         known.add((path, wanted))
+# An interfile run (--interfile) reports on its own analysis in warnings without a path: the files
+# it left out of its call graph (Opengrep knows PHP by extension, so .module, .install, .inc, ...
+# are never in it, and in that run the taint rules did not run on them; every other rule did, and
+# a per-file scan covers them), and a rule whose search stopped at --interfile-depth. They are
+# not parse problems: notes, and --strict does not fail on them. Only these two: another warning
+# (a call graph that could not be built at all) stays a problem.
+NOTES = ("absent from the interfile graph", "the interfile search stopped at depth")
+interfile_notes = [e for e in partial
+                   if not e.get("path") and any(n in str(e.get("message", "")) for n in NOTES)]
+partial = [e for e in partial if e not in interfile_notes]
+for e in interfile_notes:
+    text = " ".join(str(e.get("message", "")).replace("SemgrepWarning:", "").split())
+    text = re.sub(r"rule \S*?([^.\s]+):", r"rule \1:", text)   # the rule id without the path prefix
+    print(f"note: interfile: {text}", file=sys.stderr)
 # A timeout is never tolerated: the file was not analysed at all.
 tolerated = [e for e in partial if (e.get("path"), kind(e)) in known and "imeout" not in kind(e)]
 partial = [e for e in partial if e not in tolerated]
@@ -206,7 +243,8 @@ if stale:
 if partial:
     print(f"warning: {len(partial)} file(s) not fully analysed (parse problems)", file=sys.stderr)
     for e in partial[:10]:
-        print(f"  {e.get('path', '?')} :: {kind(e)}", file=sys.stderr)
+        where = e.get("path") or " ".join(str(e.get("message", "?")).split())[:300]
+        print(f"  {where} :: {kind(e)}", file=sys.stderr)
 if fatal or (strict and partial):
     sys.exit(2)
 # Both spellings of the severity scale; a severity this script does not know blocks like an
