@@ -1,0 +1,426 @@
+# Rules for the custom JavaScript of Drupal 10/11 modules and themes: DOM XSS through values
+# the page or the browser hands to a behavior, dynamic code execution, and translation strings
+# that cannot be extracted.
+#
+# What makes them Drupal rules rather than generic DOM-XSS sinks: the sources include
+# `drupalSettings` and the `settings` argument of a behavior's attach(), the sinks include
+# Drupal.announce() and Drupal.Message#add() (both write their text with innerHTML, see
+# core/misc/announce.js and core/misc/message.js), and Drupal.checkPlain(), Drupal.t() and
+# Drupal.formatPlural() are known as escaping. Drupal.t() escapes its placeholders only when
+# their key starts with `@` (Drupal.checkPlain) or with anything except `!` (the `placeholder`
+# theme, which also runs Drupal.checkPlain); a `!` key is inserted as it is
+# (Drupal.formatString() in core/misc/drupal.js). A call with a `!` key is therefore not a
+# sanitizer here.
+#
+# Two taint rules share the sinks and sanitizers; they differ in who controls the source.
+# Values from the URL, window.name and cross-window messages are chosen by whoever sends the
+# link or opens the window: ERROR. Values the site's own server put into the page
+# (drupalSettings) or returns from an AJAX call contain user content only when the PHP side
+# put it there: WARNING. The sources, sinks and sanitizers are repeated in both rules because
+# YAML anchors do not survive a merge of rule files.
+#
+# Every rule is limited to `*.js` files: scan.sh passes Drupal's PHP files (.module, .inc, ...)
+# with --scan-unknown-extensions, and without the limit the engine parses them as JavaScript
+# too and reports parse errors, which fail a scan with --strict.
+#
+# Taint tracking follows data inside one function and into the callbacks written inside it.
+# It does not follow a value stored on an object in one behavior and read in another, nor
+# through a helper function defined elsewhere.
+#
+# Tests: rules/drupal-js.js holds `ruleid:` / `ok:` fixtures.
+#   semgrep --test rules/
+
+rules:
+  - id: drupal-js-dom-xss-from-url
+    languages: [javascript]
+    mode: taint
+    options:
+      # A comparison, a boolean or a number made from the value is not HTML. This also keeps
+      # the taint analysis of a large behavior within Semgrep's per-file timeout.
+      taint_assume_safe_comparisons: true
+      taint_assume_safe_booleans: true
+      taint_assume_safe_numbers: true
+    severity: ERROR
+    message: >-
+      A value from the URL (location.hash, location.search, location.href, document.URL,
+      document.referrer), window.name or a postMessage event without an origin check is written
+      to the page as HTML. Anyone who can send a link (or open the page in a window) chooses that
+      value. Write it as text (`textContent`, jQuery `.text()`), or escape it with
+      `Drupal.checkPlain()` before it is concatenated into HTML.
+    metadata:
+      category: security
+      asvs: ["V3.2.2", "V1.2.1"]
+      cwe: ["CWE-79: Improper Neutralization of Input During Web Page Generation ('Cross-site Scripting')"]
+      owasp: ["A03:2021 - Injection"]
+      confidence: MEDIUM
+      triage: >-
+        True positive when the value reaches the sink without escaping. Browsers percent-encode
+        `<`, `>` and `"` in location.hash and location.search, so a raw hash is exploitable in a
+        single-quoted attribute or after decoding: decodeURIComponent(), URLSearchParams.get()
+        and new URL().searchParams.get() all decode. A postMessage handler is reported only when
+        it never reads `event.origin`; check that the origin test is exact (an allow-list, not
+        indexOf()). False positive when the value is validated against an allow-list or a
+        strict pattern the rule cannot see.
+      references:
+        - https://owasp.org/www-community/attacks/DOM_Based_XSS
+        - https://cheatsheetseries.owasp.org/cheatsheets/DOM_based_XSS_Prevention_Cheat_Sheet.html
+        - https://www.drupal.org/docs/develop/security/writing-secure-code-for-drupal
+    paths:
+      include:
+        - "*.js"
+    pattern-sources:
+      - patterns:
+          - pattern-either:
+              - pattern: location.$PROP
+              - pattern: window.location.$PROP
+              - pattern: document.location.$PROP
+          - metavariable-regex:
+              metavariable: $PROP
+              regex: '^(hash|search|href)$'
+      - pattern: document.URL
+      - pattern: document.documentURI
+      - pattern: document.referrer
+      - pattern: window.name
+      # Cross-window messages: only in a handler that never looks at the sender's origin.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  $W.addEventListener("message", function ($E, ...) {...}, ...)
+              - pattern-inside: |
+                  addEventListener("message", function ($E, ...) {...}, ...)
+              - pattern-inside: |
+                  $W.onmessage = function ($E, ...) {...}
+              - pattern-inside: |
+                  $(window).on("message", function ($E, ...) {...})
+          # An origin check: an early return (`if (event.origin !== ...) return;`) or a block
+          # that runs only for an expected origin.
+          - pattern-not-inside: |
+              function ($E, ...) { ... if (<... $E.origin ...>) $STMT; ... }
+          - pattern-not-inside: |
+              function ($E, ...) { ... if (<... $E.originalEvent.origin ...>) $STMT; ... }
+          - pattern-not-inside: |
+              if (<... $E.origin ...>) $STMT;
+          - pattern-not-inside: |
+              if (<... $E.originalEvent.origin ...>) $STMT;
+          - pattern-either:
+              - pattern: $E.data
+              - pattern: $E.originalEvent.data
+    pattern-sanitizers:
+      # An element whose innerHTML was set (reported there) or whose text or value was set is
+      # not a source itself: without this, `$(element)` or `$list.append(element)` on a later
+      # line is reported because one of the element's properties holds the value.
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern: $EL.innerHTML = $X
+              - pattern: $EL.innerHTML += $X
+              - pattern: $EL.outerHTML = $X
+              - pattern: $EL.outerHTML += $X
+              - pattern: $EL.textContent = $X
+              - pattern: $EL.innerText = $X
+              - pattern: $EL.value = $X
+          - focus-metavariable: $EL
+      - pattern: Drupal.checkPlain(...)
+      - pattern: Drupal.theme("placeholder", ...)
+      - pattern: Drupal.theme.placeholder(...)
+      - pattern: encodeURIComponent(...)
+      - pattern: parseInt(...)
+      - pattern: parseFloat(...)
+      - pattern: Number(...)
+      - pattern: Math.$FN(...)
+      - pattern: DOMPurify.sanitize(...)
+      - pattern: document.createTextNode(...)
+      # jQuery .text(value) sets text: `$('<div>').text(value).html()` is the escaped value.
+      - pattern: $EL.text($VALUE)
+      # Drupal.t() / formatString() / formatPlural() with constant text escape every
+      # placeholder whose key does not start with `!` (core/misc/drupal.js).
+      - patterns:
+          - pattern-either:
+              - pattern: Drupal.t("...", ...)
+              - pattern: Drupal.formatString("...", ...)
+              - pattern: Drupal.formatPlural($COUNT, "...", "...", ...)
+          - pattern-not: 'Drupal.t($TEXT, {..., "=~/^!/": $ARG, ...}, ...)'
+          - pattern-not: 'Drupal.formatString($TEXT, {..., "=~/^!/": $ARG, ...}, ...)'
+          - pattern-not: 'Drupal.formatPlural($COUNT, $ONE, $MANY, {..., "=~/^!/": $ARG, ...}, ...)'
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $EL.innerHTML = $HTML
+              - pattern: $EL.innerHTML += $HTML
+              - pattern: $EL.outerHTML = $HTML
+              - pattern: $EL.outerHTML += $HTML
+              - pattern: $EL.insertAdjacentHTML($POS, $HTML)
+              - pattern: document.write(..., $HTML, ...)
+              - pattern: document.writeln(..., $HTML, ...)
+              - pattern: $EL.html($HTML)
+              - pattern: Drupal.announce($HTML, ...)
+              - pattern: new Drupal.Message(...).add($HTML, ...)
+              - patterns:
+                  - pattern-inside: |
+                      $MESSAGES = new Drupal.Message(...);
+                      ...
+                  - pattern: $MESSAGES.add($HTML, ...)
+          - focus-metavariable: $HTML
+      # jQuery insertion methods parse a string as HTML. The DOM methods of the same names
+      # (Element.append(), FormData.append(), URLSearchParams.append()) insert text or are not
+      # about the page at all, so only a receiver that looks like jQuery counts: `$(...)`,
+      # `jQuery(...)`, a variable or property whose name starts with `$`.
+      - patterns:
+          - pattern-either:
+              - pattern: $EL.append(..., $HTML, ...)
+              - pattern: $EL.prepend(..., $HTML, ...)
+              - pattern: $EL.after(..., $HTML, ...)
+              - pattern: $EL.before(..., $HTML, ...)
+              - pattern: $EL.replaceWith($HTML)
+              - pattern: $EL.wrap($HTML)
+              - pattern: $EL.wrapAll($HTML)
+              - pattern: $EL.wrapInner($HTML)
+          - metavariable-regex:
+              metavariable: $EL
+              regex: '(?s)^(\$|jQuery\b|.*\.\$)'
+          # A jQuery object as the argument (`$preview`, `$('<p>').text(value)`) is inserted,
+          # not parsed: the HTML was parsed where it was built, which the other sinks see.
+          - metavariable-regex:
+              metavariable: $HTML
+              regex: '(?s)^(?!\$|jQuery\b)(?!.*\.\$[\w$]*$)'
+          - focus-metavariable: $HTML
+      # $(string) parses the string as HTML when it starts with `<` (jQuery 3); anything else
+      # is a selector or an element. Reported: markup built from a literal that starts with
+      # `<` (`'<p>' + value`, `` `<p>${value}</p>` ``). Not reported: a variable, a property
+      # or a call (`$(hash)`, `$(settings.selector)`, `$(once(...))`), which in Drupal code is
+      # almost always a selector or an element; markup kept in a variable is still seen where
+      # it is inserted with .html(), .append() and the like.
+      - patterns:
+          - pattern-either:
+              - pattern: $($HTML, ...)
+              - pattern: jQuery($HTML, ...)
+          - metavariable-regex:
+              metavariable: $HTML
+              regex: '(?s)^\(?\s*[''"`]\s*<'
+          - focus-metavariable: $HTML
+
+  - id: drupal-js-dom-xss-from-settings
+    languages: [javascript]
+    mode: taint
+    options:
+      # A comparison, a boolean or a number made from the value is not HTML. This also keeps
+      # the taint analysis of a large behavior within Semgrep's per-file timeout.
+      taint_assume_safe_comparisons: true
+      taint_assume_safe_booleans: true
+      taint_assume_safe_numbers: true
+    severity: WARNING
+    message: >-
+      A value from drupalSettings (or the `settings` argument of a behavior's attach()) or from
+      an AJAX response is written to the page as HTML. The server encodes drupalSettings as
+      JSON for the script tag, not for HTML: a node title, a field value or a configuration
+      label in it arrives unescaped. Write it as text (`textContent`, jQuery `.text()`), escape
+      it with `Drupal.checkPlain()`, or render the markup on the server.
+    metadata:
+      category: security
+      asvs: ["V3.2.2", "V1.2.1"]
+      cwe: ["CWE-79: Improper Neutralization of Input During Web Page Generation ('Cross-site Scripting')"]
+      owasp: ["A03:2021 - Injection"]
+      confidence: MEDIUM
+      triage: >-
+        Find where the PHP side sets the value (`#attached['drupalSettings']`, a
+        hook_page_attachments(), the controller that answers the AJAX call). True positive when
+        it can hold text a user or an editor entered (titles, field values, labels, search
+        terms, `path.currentQuery`). False positive when it is a number, a machine name, a URL
+        built by Drupal, or markup that Drupal rendered and escaped on the server (a rendered
+        element or the HTML answer of a route, which is meant to be inserted as HTML).
+      references:
+        - https://www.drupal.org/docs/drupal-apis/javascript-api/javascript-api-overview
+        - https://cheatsheetseries.owasp.org/cheatsheets/DOM_based_XSS_Prevention_Cheat_Sheet.html
+        - https://www.drupal.org/docs/develop/security/writing-secure-code-for-drupal
+    paths:
+      include:
+        - "*.js"
+    pattern-sources:
+      - pattern: drupalSettings
+      - pattern: window.drupalSettings
+      # Drupal.behaviors.x = { attach(context, settings) {...} }: `settings` is drupalSettings.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  {attach: function ($CONTEXT, $SETTINGS, ...) {...}}
+              - pattern-inside: |
+                  {attach($CONTEXT, $SETTINGS, ...) {...}}
+          - pattern: $SETTINGS
+      # AJAX responses: the success callback of jQuery's AJAX helpers, and fetch(). Written out
+      # with `$` (the name Drupal's closures give jQuery): a pattern with a metavariable for the
+      # receiver or the method matches every call with a callback and makes the rule several
+      # times slower on large files.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  $.ajax({..., success: function ($DATA, ...) {...}, ...})
+              - pattern-inside: |
+                  $.ajax({..., success($DATA, ...) {...}, ...})
+              - pattern-inside: |
+                  $.ajax(...).done(function ($DATA, ...) {...}, ...)
+              - pattern-inside: |
+                  $.get(..., function ($DATA, ...) {...}, ...)
+              - pattern-inside: |
+                  $.post(..., function ($DATA, ...) {...}, ...)
+              - pattern-inside: |
+                  $.getJSON(..., function ($DATA, ...) {...}, ...)
+              - pattern-inside: |
+                  $.get(...).done(function ($DATA, ...) {...}, ...)
+              - pattern-inside: |
+                  $.post(...).done(function ($DATA, ...) {...}, ...)
+              - pattern-inside: |
+                  $.getJSON(...).done(function ($DATA, ...) {...}, ...)
+              - pattern-inside: |
+                  fetch(...).then(...).then(function ($DATA, ...) {...}, ...)
+          - pattern: $DATA
+      - pattern: fetch(...)
+    pattern-sanitizers:
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern: $EL.innerHTML = $X
+              - pattern: $EL.innerHTML += $X
+              - pattern: $EL.outerHTML = $X
+              - pattern: $EL.outerHTML += $X
+              - pattern: $EL.textContent = $X
+              - pattern: $EL.innerText = $X
+              - pattern: $EL.value = $X
+          - focus-metavariable: $EL
+      - pattern: Drupal.checkPlain(...)
+      - pattern: Drupal.theme("placeholder", ...)
+      - pattern: Drupal.theme.placeholder(...)
+      - pattern: encodeURIComponent(...)
+      - pattern: parseInt(...)
+      - pattern: parseFloat(...)
+      - pattern: Number(...)
+      - pattern: Math.$FN(...)
+      - pattern: DOMPurify.sanitize(...)
+      - pattern: document.createTextNode(...)
+      - pattern: $EL.text($VALUE)
+      - patterns:
+          - pattern-either:
+              - pattern: Drupal.t("...", ...)
+              - pattern: Drupal.formatString("...", ...)
+              - pattern: Drupal.formatPlural($COUNT, "...", "...", ...)
+          - pattern-not: 'Drupal.t($TEXT, {..., "=~/^!/": $ARG, ...}, ...)'
+          - pattern-not: 'Drupal.formatString($TEXT, {..., "=~/^!/": $ARG, ...}, ...)'
+          - pattern-not: 'Drupal.formatPlural($COUNT, $ONE, $MANY, {..., "=~/^!/": $ARG, ...}, ...)'
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $EL.innerHTML = $HTML
+              - pattern: $EL.innerHTML += $HTML
+              - pattern: $EL.outerHTML = $HTML
+              - pattern: $EL.outerHTML += $HTML
+              - pattern: $EL.insertAdjacentHTML($POS, $HTML)
+              - pattern: document.write(..., $HTML, ...)
+              - pattern: document.writeln(..., $HTML, ...)
+              - pattern: $EL.html($HTML)
+              - pattern: Drupal.announce($HTML, ...)
+              - pattern: new Drupal.Message(...).add($HTML, ...)
+              - patterns:
+                  - pattern-inside: |
+                      $MESSAGES = new Drupal.Message(...);
+                      ...
+                  - pattern: $MESSAGES.add($HTML, ...)
+          - focus-metavariable: $HTML
+      - patterns:
+          - pattern-either:
+              - pattern: $EL.append(..., $HTML, ...)
+              - pattern: $EL.prepend(..., $HTML, ...)
+              - pattern: $EL.after(..., $HTML, ...)
+              - pattern: $EL.before(..., $HTML, ...)
+              - pattern: $EL.replaceWith($HTML)
+              - pattern: $EL.wrap($HTML)
+              - pattern: $EL.wrapAll($HTML)
+              - pattern: $EL.wrapInner($HTML)
+          - metavariable-regex:
+              metavariable: $EL
+              regex: '(?s)^(\$|jQuery\b|.*\.\$)'
+          # A jQuery object as the argument (`$preview`, `$('<p>').text(value)`) is inserted,
+          # not parsed: the HTML was parsed where it was built, which the other sinks see.
+          - metavariable-regex:
+              metavariable: $HTML
+              regex: '(?s)^(?!\$|jQuery\b)(?!.*\.\$[\w$]*$)'
+          - focus-metavariable: $HTML
+      - patterns:
+          - pattern-either:
+              - pattern: $($HTML, ...)
+              - pattern: jQuery($HTML, ...)
+          - metavariable-regex:
+              metavariable: $HTML
+              regex: '(?s)^\(?\s*[''"`]\s*<'
+          - focus-metavariable: $HTML
+
+  - id: drupal-js-eval
+    languages: [javascript]
+    severity: WARNING
+    message: >-
+      Code is built from a string at run time (eval(), new Function(), or setTimeout() /
+      setInterval() with a built string). A value in that string runs as JavaScript. Pass a
+      function to setTimeout() / setInterval(), use JSON.parse() for data, and a lookup table
+      instead of building code.
+    metadata:
+      category: security
+      asvs: ["V1.3.2"]
+      cwe: ["CWE-95: Improper Neutralization of Directives in Dynamically Evaluated Code ('Eval Injection')"]
+      owasp: ["A03:2021 - Injection"]
+      confidence: MEDIUM
+      triage: >-
+        True positive when any part of the string can come from the URL, drupalSettings, an
+        AJAX response or the DOM. A string that is constant is still blocked by a Content
+        Security Policy without 'unsafe-eval' and should be rewritten. setTimeout() with a
+        plain variable is not reported: the rule cannot tell a function from a string.
+      references:
+        - https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/eval#never_use_direct_eval!
+        - https://cheatsheetseries.owasp.org/cheatsheets/DOM_based_XSS_Prevention_Cheat_Sheet.html
+    paths:
+      include:
+        - "*.js"
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: window.eval(...)
+      - pattern: new Function(...)
+      - pattern: Function(...)
+      - patterns:
+          - pattern-either:
+              - pattern: $TIMER("..." + $X, ...)
+              - pattern: $TIMER($X + "...", ...)
+              - pattern: $TIMER(`...${$X}...`, ...)
+          - metavariable-regex:
+              metavariable: $TIMER
+              regex: '^((window|self|globalThis)\.)?set(Timeout|Interval)$'
+
+  - id: drupal-js-translation-string-not-literal
+    languages: [javascript]
+    severity: WARNING
+    message: >-
+      The text passed to Drupal.t() or Drupal.formatPlural() is not a quoted string. Drupal
+      extracts translatable strings from JavaScript with a regular expression that only sees
+      quoted literals, so this text is never translated; and a value in it is not escaped,
+      because only placeholders are. Use a constant string with `@` or `%` placeholders in the
+      second argument.
+    metadata:
+      category: security
+      asvs: ["V1.2.1"]
+      cwe: ["CWE-79: Improper Neutralization of Input During Web Page Generation ('Cross-site Scripting')"]
+      owasp: ["A03:2021 - Injection"]
+      confidence: MEDIUM
+      triage: >-
+        True positive when a part of the text can come from drupalSettings, the URL or an
+        AJAX response (it reaches the page unescaped). Otherwise a translation bug rather than
+        a security one: the string is missing from the interface translation. A template
+        literal without `${...}` is constant but still not extracted.
+      references:
+        - https://www.drupal.org/docs/drupal-apis/javascript-api/javascript-api-overview
+        - https://api.drupal.org/api/drupal/core%21modules%21locale%21locale.module/function/_locale_parse_js_file
+    paths:
+      include:
+        - "*.js"
+    pattern-either:
+      - patterns:
+          - pattern: Drupal.t($TEXT, ...)
+          - pattern-not: Drupal.t("...", ...)
+      - patterns:
+          - pattern: Drupal.formatPlural($COUNT, $ONE, $MANY, ...)
+          - pattern-not: Drupal.formatPlural($COUNT, "...", "...", ...)
