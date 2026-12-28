@@ -18,7 +18,7 @@ GitLab CI.
 ## Quick start
 
 ```bash
-# 1. The engine: Opengrep (Linux x86_64, checksum pinned in the script) ...
+# 1. The engine: Opengrep (Linux and macOS, x86_64 and arm64; checksums pinned in the script) ...
 scripts/install-opengrep.sh .bin
 # ... or Semgrep CE: pipx install semgrep==1.182.1
 
@@ -90,7 +90,7 @@ file. `--check` refuses a copy with a changed file, an extra file, a symlink, a 
 manifest hash (`--expect-manifest`, the content pin) or a different commit label
 (`--expect-commit`); the copy carries its own `vendor.sh`, so CI runs
 `.sast/scripts/vendor.sh --check --expect-manifest <sha256> .sast` without access to this
-repository. `sha256sum .sast/MANIFEST.sha256` gives the value for the workflow.
+repository. `sha256sum .sast/MANIFEST.sha256` (macOS: `shasum -a 256`) gives the value for the workflow.
 
 What this does and does not prove: the manifest, VERSION and the script live in the copy, so a
 pull request can change them together with the rules. The check finds accidental edits and a
@@ -200,7 +200,8 @@ Things that cost time here:
 - Static analysis finds patterns. Logic errors (a check that exists but tests the wrong thing)
   need a review; an LLM-assisted audit is a reasonable complement before a release, not a
   replacement for these rules in CI.
-- `scripts/install-opengrep.sh` pins the Linux x86_64 binary only.
+- `scripts/install-opengrep.sh` pins the Linux and macOS binaries for x86_64 and arm64
+  (`--list` shows them). On Windows, use the Semgrep engine or WSL.
 
 ## Contributing
 
