@@ -184,7 +184,8 @@ Things that cost time here:
 - The taint rules know request input by how it is read (`$request->query->get()`,
   `$request->get()`, `$_GET`, client-controlled entries of `$_SERVER`, `$form_state->getValue()`,
   `getValues()` and `getUserInput()`, ...). A form state is recognised by its variable or property
-  name (`$form_state`, `$formState`, `$this->formState`): under another name its values are not
+  name (`$form_state`, `$formState`, `$this->formState`, `$subform_state`, also through
+  `cleanValues()` and `getCompleteFormState()`): under another name its values are not
   followed. A controller argument
   filled from a route parameter (`/item/{slug}`) is input too, but nothing in the code marks
   it; the pattern rules (concatenated SQL, `#markup` with a variable) still see it.

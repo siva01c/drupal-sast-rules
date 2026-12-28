@@ -195,6 +195,26 @@ class TaintFormFixture {
     $this->database->query("SELECT 1 FROM {t} WHERE a = '" . $this->formState->getValue('a') . "'");
   }
 
+  // A form state reached through its own methods, or a subform state, is still form input.
+  public function chained(array &$form, FormStateInterface $form_state, $subform_state) {
+    // ruleid: drupal-sqli-from-request
+    $this->database->query("SELECT 1 FROM {t} WHERE a = '" . $form_state->cleanValues()->getValues()['a'] . "'");
+    // ruleid: drupal-sqli-from-request
+    $this->database->query("SELECT 1 FROM {t} WHERE a = '" . $form_state->getCompleteFormState()->getValue('a') . "'");
+    // ruleid: drupal-sqli-from-request
+    $this->database->query("SELECT 1 FROM {t} WHERE a = '" . $subform_state->getValue('a') . "'");
+  }
+
+  // Names that only contain the letters "formState" are not form states.
+  public function lookalikes($platformState, $transform_state, $form_state) {
+    // ok: drupal-sqli-from-request
+    $this->database->query("SELECT 1 FROM {t} WHERE a = '" . $platformState->getValue('a') . "'");
+    // ok: drupal-sqli-from-request
+    $this->database->query("SELECT 1 FROM {t} WHERE a = '" . $transform_state->getValue('a') . "'");
+    // ok: drupal-sqli-from-request
+    $this->database->query("SELECT 1 FROM {t} WHERE a = '" . $form_state->getFormObject()->getEntity()->get('a')->getValue() . "'");
+  }
+
   // getValue() of a field item, typed data or a config object is not form input.
   public function notAFormState($entity, $item) {
     // ok: drupal-sqli-from-request
