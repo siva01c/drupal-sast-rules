@@ -37,8 +37,10 @@ rules:
     message: >-
       `{% autoescape false %}` switches off Twig's automatic escaping for every value printed
       up to `{% endautoescape %}`, not for one value as `raw` does, so a variable added to the
-      block later is printed unescaped too. Remove the tag and print trusted markup as a
-      render array, or escape the user-controlled parts in PHP (Xss::filter(), a text format).
+      block later is printed unescaped too. Remove the tag: plain text is then escaped. Markup
+      has to reach the template as a render array or a field rendered with a text format; a
+      string filtered with Xss::filter() and passed as a plain variable is escaped, so put it in
+      `#markup` (which Drupal filters again with Xss::filterAdmin()).
     metadata:
       category: security
       asvs: ["V1.2.1"]
@@ -57,5 +59,7 @@ rules:
     paths:
       include:
         - "*.twig"
-    # Twig accepts the constant as `false` or `FALSE`; `{%-` and `{%~` trim whitespace.
-    pattern-regex: '\{%[-~]?\s*autoescape\s+(false|FALSE)\s*[-~]?%\}'
+    # Twig accepts the constant as `false` or `FALSE`, also in parentheses; `{%-` and `{%~` trim
+    # whitespace. An inline comment (`# ...`, Twig 3.15+) runs to the end of the line, so the
+    # tag can only close on a later line.
+    pattern-regex: '\{%[-~]?\s*autoescape(\s+|\s*\(\s*)(false|FALSE)(\s*\))?\s*(#[^\n]*\n\s*)*[-~]?%\}'

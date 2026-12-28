@@ -36,5 +36,9 @@ jobs:
         run: scripts/install-opengrep.sh .bin
       - name: Rule tests on Opengrep
         run: .bin/opengrep test rules/
+      - name: Twig fixtures on Opengrep
+        run: |
+          .bin/opengrep scan --json -o /tmp/twig.json --config rules/drupal-twig.yml fixtures/twig
+          python3 scripts/check-twig-fixture.py /tmp/twig.json
       - name: Scan and vendor scripts
         run: scripts/test-scripts.sh

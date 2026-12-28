@@ -17,6 +17,13 @@
   {%- endautoescape -%}
   {%~autoescape	false~%} {# BAD #}
   {%~ endautoescape ~%}
+  {% autoescape(false) %} {# BAD #}
+  {% endautoescape %}
+  {% autoescape ( FALSE ) %} {# BAD #}
+  {% endautoescape %}
+  {% autoescape false # the block prints trusted markup only {# BAD #}
+  %}
+  {% endautoescape %}
   {% autoescape %}
     <p>{{ user_input }}</p>
   {% endautoescape %}
