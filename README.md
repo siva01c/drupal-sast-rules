@@ -64,7 +64,7 @@ Start with custom code only (`web/modules/custom`, `web/themes/custom`): core, c
 `vendor/` are the Drupal security team's and Composer's business, and scanning them buries the
 signal. Copy [.semgrepignore.example](.semgrepignore.example) to `.semgrepignore` in the project.
 The JavaScript of those directories is scanned as well, with no extra option: the example skips
-`node_modules/`, `dist/`, `build/` and `*.min.js`, where themes keep third-party and built code
+`node_modules/`, `dist/`, `js/build/` and `*.min.js`, where themes keep third-party and built code
 that repeats the findings of its sources.
 
 ### Without network access to this repository: a vendored copy

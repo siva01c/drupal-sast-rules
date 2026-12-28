@@ -85,11 +85,19 @@ rules:
       - patterns:
           - pattern-either:
               - pattern-inside: |
-                  $W.addEventListener("message", function ($E, ...) {...}, ...)
+                  window.addEventListener("message", function ($E, ...) {...}, ...)
+              - pattern-inside: |
+                  self.addEventListener("message", function ($E, ...) {...}, ...)
+              - pattern-inside: |
+                  globalThis.addEventListener("message", function ($E, ...) {...}, ...)
               - pattern-inside: |
                   addEventListener("message", function ($E, ...) {...}, ...)
               - pattern-inside: |
-                  $W.onmessage = function ($E, ...) {...}
+                  window.onmessage = function ($E, ...) {...}
+              - pattern-inside: |
+                  self.onmessage = function ($E, ...) {...}
+              - pattern-inside: |
+                  globalThis.onmessage = function ($E, ...) {...}
               - pattern-inside: |
                   $(window).on("message", function ($E, ...) {...})
           # An origin check: an early return (`if (event.origin !== ...) return;`) or a block
@@ -136,9 +144,12 @@ rules:
       # placeholder whose key does not start with `!` (core/misc/drupal.js).
       - patterns:
           - pattern-either:
-              - pattern: Drupal.t("...", ...)
-              - pattern: Drupal.formatString("...", ...)
-              - pattern: Drupal.formatPlural($COUNT, "...", "...", ...)
+              - pattern: Drupal.t("...")
+              - pattern: Drupal.t("...", {...}, ...)
+              - pattern: Drupal.formatString("...")
+              - pattern: Drupal.formatString("...", {...})
+              - pattern: Drupal.formatPlural($COUNT, "...", "...")
+              - pattern: Drupal.formatPlural($COUNT, "...", "...", {...}, ...)
           - pattern-not: 'Drupal.t($TEXT, {..., "=~/^!/": $ARG, ...}, ...)'
           - pattern-not: 'Drupal.formatString($TEXT, {..., "=~/^!/": $ARG, ...}, ...)'
           - pattern-not: 'Drupal.formatPlural($COUNT, $ONE, $MANY, {..., "=~/^!/": $ARG, ...}, ...)'
@@ -177,12 +188,12 @@ rules:
               - pattern: $EL.wrapInner($HTML)
           - metavariable-regex:
               metavariable: $EL
-              regex: '(?s)^(\$|jQuery\b|.*\.\$)'
+              regex: '(?s)^(?!.*(\[\d+\]|\.get\(\s*\d+\s*\))$)(\$|jQuery\b|.*\.\$)'
           # A jQuery object as the argument (`$preview`, `$('<p>').text(value)`) is inserted,
           # not parsed: the HTML was parsed where it was built, which the other sinks see.
           - metavariable-regex:
               metavariable: $HTML
-              regex: '(?s)^(?!\$|jQuery\b)(?!.*\.\$[\w$]*$)'
+              regex: '(?s)^(?!\$[\w$]*$)(?!(\$|jQuery)\()(?![\w$.\[\]]*\.\$[\w$]*$)'
           - focus-metavariable: $HTML
       # $(string) parses the string as HTML when it starts with `<` (jQuery 3); anything else
       # is a selector or an element. Reported: markup built from a literal that starts with
@@ -259,6 +270,14 @@ rules:
               - pattern-inside: |
                   $.ajax(...).done(function ($DATA, ...) {...}, ...)
               - pattern-inside: |
+                  $.ajax(...).then(function ($DATA, ...) {...}, ...)
+              - pattern-inside: |
+                  $.get(...).then(function ($DATA, ...) {...}, ...)
+              - pattern-inside: |
+                  $.post(...).then(function ($DATA, ...) {...}, ...)
+              - pattern-inside: |
+                  $.getJSON(...).then(function ($DATA, ...) {...}, ...)
+              - pattern-inside: |
                   $.get(..., function ($DATA, ...) {...}, ...)
               - pattern-inside: |
                   $.post(..., function ($DATA, ...) {...}, ...)
@@ -274,6 +293,13 @@ rules:
                   fetch(...).then(...).then(function ($DATA, ...) {...}, ...)
           - pattern: $DATA
       - pattern: fetch(...)
+      # `await $.getJSON(url)`: the awaited value is the response.
+      # Only awaited: a source also covers what stands inside its match, so a bare `$.ajax(...)`
+      # would taint the whole body of its callbacks.
+      - pattern: await $.ajax(...)
+      - pattern: await $.get(...)
+      - pattern: await $.post(...)
+      - pattern: await $.getJSON(...)
     pattern-sanitizers:
       - by-side-effect: true
         patterns:
@@ -299,9 +325,12 @@ rules:
       - pattern: $EL.text($VALUE)
       - patterns:
           - pattern-either:
-              - pattern: Drupal.t("...", ...)
-              - pattern: Drupal.formatString("...", ...)
-              - pattern: Drupal.formatPlural($COUNT, "...", "...", ...)
+              - pattern: Drupal.t("...")
+              - pattern: Drupal.t("...", {...}, ...)
+              - pattern: Drupal.formatString("...")
+              - pattern: Drupal.formatString("...", {...})
+              - pattern: Drupal.formatPlural($COUNT, "...", "...")
+              - pattern: Drupal.formatPlural($COUNT, "...", "...", {...}, ...)
           - pattern-not: 'Drupal.t($TEXT, {..., "=~/^!/": $ARG, ...}, ...)'
           - pattern-not: 'Drupal.formatString($TEXT, {..., "=~/^!/": $ARG, ...}, ...)'
           - pattern-not: 'Drupal.formatPlural($COUNT, $ONE, $MANY, {..., "=~/^!/": $ARG, ...}, ...)'
@@ -336,12 +365,12 @@ rules:
               - pattern: $EL.wrapInner($HTML)
           - metavariable-regex:
               metavariable: $EL
-              regex: '(?s)^(\$|jQuery\b|.*\.\$)'
+              regex: '(?s)^(?!.*(\[\d+\]|\.get\(\s*\d+\s*\))$)(\$|jQuery\b|.*\.\$)'
           # A jQuery object as the argument (`$preview`, `$('<p>').text(value)`) is inserted,
           # not parsed: the HTML was parsed where it was built, which the other sinks see.
           - metavariable-regex:
               metavariable: $HTML
-              regex: '(?s)^(?!\$|jQuery\b)(?!.*\.\$[\w$]*$)'
+              regex: '(?s)^(?!\$[\w$]*$)(?!(\$|jQuery)\()(?![\w$.\[\]]*\.\$[\w$]*$)'
           - focus-metavariable: $HTML
       - patterns:
           - pattern-either:

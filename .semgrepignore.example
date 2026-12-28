@@ -18,7 +18,8 @@ tests/
 **/Tests/
 
 # Built front-end assets: bundles and minified files are generated from sources that are
-# scanned, and repeat their findings in unreadable form (CKEditor 5 plugins build into js/build/)
+# scanned, and repeat their findings in unreadable form (CKEditor 5 plugins build into js/build/;
+# a `build` directory elsewhere may hold hand-written code and is scanned)
 **/dist/
-**/build/
+**/js/build/
 **/*.min.js

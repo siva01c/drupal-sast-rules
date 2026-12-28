@@ -31,6 +31,16 @@
         Drupal.announce(Drupal.t('Searching for !term', { '!term': term }));
         // ruleid: drupal-js-dom-xss-from-url
         element.outerHTML = window.name;
+        // ruleid: drupal-js-dom-xss-from-url
+        $(element).append($.trim(location.hash));
+        // ok: drupal-js-dom-xss-from-url
+        $(element)[0].append(term);
+        // ok: drupal-js-dom-xss-from-url
+        $(element).get(0).append(term);
+        // Placeholders kept in a variable cannot be checked for `!` keys.
+        const args = { '!term': term };
+        // ruleid: drupal-js-dom-xss-from-url
+        element.innerHTML = Drupal.t('Results for !term', args);
         const messages = new Drupal.Message();
         // ruleid: drupal-js-dom-xss-from-url
         messages.add(term);
@@ -84,6 +94,13 @@
     // ok: drupal-js-dom-xss-from-url
     document.querySelector('.preview').innerHTML = event.data.html;
   });
+
+  // A WebSocket message is not a cross-window message.
+  const socket = new WebSocket('wss://example.com/feed');
+  socket.onmessage = (event) => {
+    // ok: drupal-js-dom-xss-from-url
+    document.querySelector('.feed').innerHTML = event.data;
+  };
 
   // jQuery's event.data is handler data, not a message.
   $(document).on('click', '.toggle', { label: 'x' }, (event) => {
@@ -166,6 +183,10 @@
         // ok: drupal-js-dom-xss-from-settings
         $(target).find('.count').text(response.label);
       });
+      $.ajax('/example/label').then(function (response) {
+        // ruleid: drupal-js-dom-xss-from-settings
+        target.innerHTML = response.label;
+      });
       fetch('/example/items')
         .then((reply) => reply.json())
         .then((items) => {
@@ -180,6 +201,12 @@
     const text = await reply.text();
     // ruleid: drupal-js-dom-xss-from-settings
     target.insertAdjacentHTML('afterbegin', text);
+  }
+
+  async function loadTitle(target) {
+    const data = await $.getJSON('/example/title');
+    // ruleid: drupal-js-dom-xss-from-settings
+    target.innerHTML = data.title;
   }
 
   // --- drupal-js-eval -------------------------------------------------------------------
