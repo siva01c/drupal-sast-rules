@@ -66,7 +66,12 @@ signal. Copy [.semgrepignore.example](.semgrepignore.example) to `.semgrepignore
 ### Without network access to this repository: a vendored copy
 
 When a CI runner cannot reach GitHub, or the project wants the rules pinned by content and
-reviewed in its own repository, copy the rules into the project at one exact version:
+reviewed in its own repository, copy the rules into the project at one exact version. The CI
+files then need two changes: drop the step that fetches the rules into `.sast` (the GitLab job
+deletes `.sast` before it fetches) and run `.sast/scripts/...` directly. A runner without
+network access also cannot run `install-opengrep.sh`, which downloads the engine from GitHub:
+give it the engine some other way (an image with Opengrep or Semgrep, an internal mirror with
+the same checksum).
 
 ```bash
 scripts/vendor.sh /path/to/project/.sast            # copies rules/*.yml and the scripts
