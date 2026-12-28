@@ -244,6 +244,21 @@ class HardeningFixture {
     return $form;
   }
 
+  // Neither a commented-out line nor another object's setMethod() makes it a GET form.
+  public function buildCommentedForm(array $form, FormStateInterface $form_state): array {
+    // $form['#method'] = 'get';
+    // ruleid: drupal-form-token-disabled
+    $form['#token'] = FALSE;
+    return $form;
+  }
+
+  public function buildRequestForm(array $form, FormStateInterface $form_state): array {
+    $request->setMethod('GET');
+    // ruleid: drupal-form-token-disabled
+    $form['#token'] = FALSE;
+    return $form;
+  }
+
   public function buildTokenForm(array $form, FormStateInterface $form_state): array {
     // ok: drupal-form-token-disabled
     $form['#token'] = 'example_custom_token';
