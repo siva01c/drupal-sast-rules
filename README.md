@@ -4,7 +4,7 @@ Static-analysis rules for Drupal 10/11 custom code, for [Opengrep](https://githu
 and Semgrep CE (the rule syntax is the same), with ready-to-copy CI jobs for GitHub Actions and
 GitLab CI.
 
-- **27 rules** for custom PHP, `*.routing.yml` and Twig: unsafe queries and output, request
+- **28 rules** for custom PHP, `*.routing.yml` and Twig: unsafe queries and output, request
   input reaching redirects, SQL, file paths and HTTP requests, missing CSRF and access checks on
   routes, disabled protections and information disclosure. Catalog with the reason, triage hints
   and source of each rule: [docs/rules.md](docs/rules.md).
@@ -116,7 +116,7 @@ listed entry no longer needs to be there.
 | `rules/drupal-php-hardening.yml` | PHP | `accessCheck(FALSE)`, `unserialize()` without `allowed_classes`, exception messages in responses and messenger output, `t()` with built strings, disabled TLS verification, shell commands and `eval()` with variables, `inline_template` from a variable, HTTP requests to variable URLs (audit) |
 | `rules/drupal-php-taint.yml` | PHP, taint | request input and submitted form values to `TrustedRedirectResponse`, raw SQL, HTTP request URLs, `#markup` / `#prefix` / `#suffix` / `#children`, the text of `t()`, file paths |
 | `rules/drupal-routing.yml` | `*.routing.yml` | route without an access requirement, POST/PUT/PATCH/DELETE without CSRF requirement, `_access: 'TRUE'` on `/admin` paths and on state-changing methods |
-| `rules/drupal-twig.yml` | Twig | the `raw` filter |
+| `rules/drupal-twig.yml` | Twig | the `raw` filter, `{% autoescape false %}` |
 
 Where the patterns come from: the Drupal change records and documentation for the routing
 CSRF requirement ([node/2133117](https://www.drupal.org/node/2133117)), `TrustedRedirectResponse`
@@ -153,9 +153,11 @@ what these rules are for and where they are noisy:
 2. Add fixtures next to it: `ruleid:` before every line that must be reported, `ok:` before
    those that must not. PHP fixtures live in `rules/<file>.php`, routing fixtures in
    `rules/drupal-routing.test.yaml`. Twig cannot use annotations; lines of `fixtures/twig/*.twig`
-   that end with `{# BAD #}` must be reported (checked by `scripts/check-twig-fixture.py`).
+   that end with `{# BAD: <rule-id> #}` (ids separated by `, ` for several rules) must be
+   reported by those rules, other lines by none
+   (checked by `scripts/check-twig-fixture.py`).
 3. `scripts/test-rules.sh` (local `semgrep` or the pinned Docker image), and the same fixtures
-   on Opengrep: `.bin/opengrep test rules/`. Then regenerate the catalog:
+   on Opengrep: `scripts/test-rules.sh --engine opengrep`. Then regenerate the catalog:
    `python3 scripts/gen-rules-doc.py > docs/rules.md`.
 4. After a change to `scripts/scan.sh` or `scripts/vendor.sh`: `scripts/test-scripts.sh`
    (commit first; `vendor.sh` refuses an uncommitted tree).
@@ -180,7 +182,9 @@ Things that cost time here:
 
 ## Limits
 
-- The Twig rule is a regular expression, not a parser.
+- The Twig rules are regular expressions, not a parser: they match the text wherever it stands, so
+  a tag or filter inside a Twig comment or written as literal text (in a string or a
+  `{% verbatim %}` block) is reported too, although it switches no escaping off.
 - The taint rules know request input by how it is read (`$request->query->get()`,
   `$request->get()`, `$_GET`, client-controlled entries of `$_SERVER`, `$form_state->getValue()`,
   `getValues()` and `getUserInput()`, ...). A form state is recognised by its variable or property
