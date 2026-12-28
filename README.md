@@ -114,7 +114,7 @@ listed entry no longer needs to be there.
 | --- | --- | --- |
 | `rules/drupal-php.yml` | PHP | SQL built by concatenation, `#markup` and `Markup::create()` with variables, superglobals (`$_SERVER` included), static `\Drupal::` calls in DI classes, debug output |
 | `rules/drupal-php-hardening.yml` | PHP | `accessCheck(FALSE)`, `unserialize()` without `allowed_classes`, exception messages in responses and messenger output, `t()` with built strings, disabled TLS verification, shell commands and `eval()` with variables, `inline_template` from a variable, HTTP requests to variable URLs (audit) |
-| `rules/drupal-php-taint.yml` | PHP, taint | request input to `TrustedRedirectResponse`, raw SQL, HTTP request URLs, `#markup` / `#prefix` / `#suffix` / `#children`, the text of `t()`, file paths |
+| `rules/drupal-php-taint.yml` | PHP, taint | request input and submitted form values to `TrustedRedirectResponse`, raw SQL, HTTP request URLs, `#markup` / `#prefix` / `#suffix` / `#children`, the text of `t()`, file paths |
 | `rules/drupal-routing.yml` | `*.routing.yml` | route without an access requirement, POST/PUT/PATCH/DELETE without CSRF requirement, `_access: 'TRUE'` on `/admin` paths and on state-changing methods |
 | `rules/drupal-twig.yml` | Twig | the `raw` filter |
 
@@ -182,7 +182,11 @@ Things that cost time here:
 
 - The Twig rule is a regular expression, not a parser.
 - The taint rules know request input by how it is read (`$request->query->get()`,
-  `$request->get()`, `$_GET`, client-controlled entries of `$_SERVER`, ...). A controller argument
+  `$request->get()`, `$_GET`, client-controlled entries of `$_SERVER`, `$form_state->getValue()`,
+  `getValues()` and `getUserInput()`, ...). A form state is recognised by its variable or property
+  name (`$form_state`, `$formState`, `$this->formState`, `$subform_state`, also through
+  `cleanValues()` and `getCompleteFormState()`): under another name its values are not
+  followed. A controller argument
   filled from a route parameter (`/item/{slug}`) is input too, but nothing in the code marks
   it; the pattern rules (concatenated SQL, `#markup` with a variable) still see it.
 - The CSRF rule looks at routes that list `methods:`. A route without that key accepts every

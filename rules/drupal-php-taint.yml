@@ -1,9 +1,13 @@
 # Taint rules for Drupal 10/11 custom PHP: request input (query, body, cookies, headers,
-# superglobals) that reaches a dangerous call without being validated or cast. The sources
-# are the same in every rule; they are repeated because YAML anchors do not survive a
-# merge of rule files.
+# superglobals, submitted form values) that reaches a dangerous call without being validated
+# or cast. The sources are the same in every rule; they are repeated because YAML anchors do
+# not survive a merge of rule files.
 #
-# Sources are what the request object and the superglobals hand out. An argument of a
+# Sources are what the request object, the superglobals and the form state hand out. Form
+# values: getValue() and getValues() return the values after element validation, so a
+# `select`, `radios` or `checkboxes` value is one of its #options (unless the element sets
+# #validated), while a `textfield` or `textarea` value is whatever the user typed;
+# getUserInput() is the raw input before any validation. An argument of a
 # controller method that Drupal fills from a route parameter (`/item/{slug}`) is input too,
 # but nothing in the code marks it, so it is not a source here.
 # The request URI itself (getRequestUri(), getPathInfo()) is not a source either: code that
@@ -26,7 +30,7 @@ rules:
       taint_assume_safe_indexes: true
     severity: ERROR
     message: >-
-      A request parameter becomes the target of a TrustedRedirectResponse, which allows
+      User input (a request parameter or a submitted form value) becomes the target of a TrustedRedirectResponse, which allows
       external hosts: anyone can send a link on your domain that lands on a hostile site.
       Redirect to a route (`$this->redirect('route.name')`), or check the URL with
       `UrlHelper::isExternal()` and an allow-list of hosts before using it.
@@ -40,6 +44,10 @@ rules:
         True positive when the redirect target is not checked against a list of your own
         hosts or routes. False positive when the value is first validated with an allow-list
         the rule cannot see (add the check as a sanitizer in a project copy of this rule).
+        For a form value, check the element and how it is read: getValue() and getValues()
+        of a `select`, `radios` or `checkboxes` element are limited to its #options by the
+        Form API (not when the element sets #validated), a text value is not, and
+        getUserInput() is raw input for every element.
       references:
         - https://www.drupal.org/node/2023537
     pattern-sources:
@@ -66,6 +74,37 @@ rules:
           - metavariable-regex:
               metavariable: $KEY
               regex: '(?i)^[''"](HTTP_.*|REQUEST_URI|QUERY_STRING|PATH_INFO|PHP_SELF|PHP_AUTH_.*)[''"]$'
+      # Form API: what the user submitted in a form. Only when the receiver is a form state, not
+      # a field item, typed data or a config object, which have a getValue() too.
+      - patterns:
+          - pattern-either:
+              - pattern: $FORM_STATE->getValue(...)
+              - pattern: $FORM_STATE->getValues()
+              - pattern: $FORM_STATE->getUserInput()
+          - metavariable-regex:
+              metavariable: $FORM_STATE
+              regex: '(?s)^.*((\$|_|->|[Ss]ub)[Ff]orm_?[Ss]tate|[a-z0-9]FormState)(\(\))?(\s*->\s*cleanValues\(\))?$'
+    pattern-sanitizers:
+      # An entity loaded by an id from the input: its fields come from the database, not from
+      # the request (a field a user filled in earlier is stored input, which the pattern rules
+      # such as #markup with a variable still see).
+      # Only an entity storage or an entity class: another ->load() (a template or file loader,
+      # a parser) may hand back the input itself.
+      - patterns:
+          - pattern-either:
+              - pattern: $STORAGE->load(...)
+              - pattern: $STORAGE->loadMultiple(...)
+              - pattern: $STORAGE->loadByProperties(...)
+          - metavariable-regex:
+              metavariable: $STORAGE
+              regex: '(?is).*storage(\(.*\))?$'
+      - patterns:
+          - pattern-either:
+              - pattern: $CLASS::load(...)
+              - pattern: $CLASS::loadMultiple(...)
+          - metavariable-regex:
+              metavariable: $CLASS
+              regex: '^(\\?([A-Za-z0-9_]+\\)*Entity\\[A-Za-z0-9_]+|Node|NodeType|Media|MediaType|Term|Vocabulary|File|User|Role|Comment|Paragraph|ParagraphsType|BlockContent|MenuLinkContent|Webform|WebformSubmission|Product|ProductVariation|Order|Store|PathAlias|Redirect)$'
     pattern-sinks:
       - patterns:
           - pattern: new TrustedRedirectResponse($URL, ...)
@@ -79,7 +118,7 @@ rules:
       taint_assume_safe_indexes: true
     severity: ERROR
     message: >-
-      A request parameter reaches raw SQL (query(), queryRange(), where(), addExpression()). Use
+      User input (a request parameter or a submitted form value) reaches raw SQL (query(), queryRange(), where(), addExpression()). Use
       placeholders with an arguments array, or the condition() method of the query builder.
     metadata:
       category: security
@@ -91,6 +130,10 @@ rules:
         True positive when the value is part of the SQL string. False positive when it only
         appears in the placeholder arguments, which the rule does not report because the
         sink is the first argument.
+        For a form value, check the element and how it is read: getValue() and getValues()
+        of a `select`, `radios` or `checkboxes` element are limited to its #options by the
+        Form API (not when the element sets #validated), a text value is not, and
+        getUserInput() is raw input for every element.
       references:
         - https://www.drupal.org/docs/drupal-apis/database-api/static-queries
         - https://api.drupal.org/api/drupal/core%21lib%21Drupal%21Core%21Database%21database.api.php/group/database/main
@@ -118,7 +161,37 @@ rules:
           - metavariable-regex:
               metavariable: $KEY
               regex: '(?i)^[''"](HTTP_.*|REQUEST_URI|QUERY_STRING|PATH_INFO|PHP_SELF|PHP_AUTH_.*)[''"]$'
+      # Form API: what the user submitted in a form. Only when the receiver is a form state, not
+      # a field item, typed data or a config object, which have a getValue() too.
+      - patterns:
+          - pattern-either:
+              - pattern: $FORM_STATE->getValue(...)
+              - pattern: $FORM_STATE->getValues()
+              - pattern: $FORM_STATE->getUserInput()
+          - metavariable-regex:
+              metavariable: $FORM_STATE
+              regex: '(?s)^.*((\$|_|->|[Ss]ub)[Ff]orm_?[Ss]tate|[a-z0-9]FormState)(\(\))?(\s*->\s*cleanValues\(\))?$'
     pattern-sanitizers:
+      # An entity loaded by an id from the input: its fields come from the database, not from
+      # the request (a field a user filled in earlier is stored input, which the pattern rules
+      # such as #markup with a variable still see).
+      # Only an entity storage or an entity class: another ->load() (a template or file loader,
+      # a parser) may hand back the input itself.
+      - patterns:
+          - pattern-either:
+              - pattern: $STORAGE->load(...)
+              - pattern: $STORAGE->loadMultiple(...)
+              - pattern: $STORAGE->loadByProperties(...)
+          - metavariable-regex:
+              metavariable: $STORAGE
+              regex: '(?is).*storage(\(.*\))?$'
+      - patterns:
+          - pattern-either:
+              - pattern: $CLASS::load(...)
+              - pattern: $CLASS::loadMultiple(...)
+          - metavariable-regex:
+              metavariable: $CLASS
+              regex: '^(\\?([A-Za-z0-9_]+\\)*Entity\\[A-Za-z0-9_]+|Node|NodeType|Media|MediaType|Term|Vocabulary|File|User|Role|Comment|Paragraph|ParagraphsType|BlockContent|MenuLinkContent|Webform|WebformSubmission|Product|ProductVariation|Order|Store|PathAlias|Redirect)$'
       - pattern: (int) $X
       - pattern: intval(...)
       - pattern: $DB->escapeField(...)
@@ -142,7 +215,7 @@ rules:
       taint_assume_safe_indexes: true
     severity: ERROR
     message: >-
-      A request parameter becomes the URL of a server-side request. An attacker can make
+      User input (a request parameter or a submitted form value) becomes the URL of a server-side request. An attacker can make
       the server call internal services, cloud metadata addresses or other sites. Fetch only
       URLs you build from a fixed host, or check the scheme, host and resolved address
       against an allow-list first.
@@ -156,6 +229,10 @@ rules:
         True positive when the value is used as the whole URL or its host. False positive when
         it only fills a path or a query value on a fixed host (then the finding is in the
         sink, not the source: build the URL with a fixed host and encode the value).
+        For a form value, check the element and how it is read: getValue() and getValues()
+        of a `select`, `radios` or `checkboxes` element are limited to its #options by the
+        Form API (not when the element sets #validated), a text value is not, and
+        getUserInput() is raw input for every element.
       references:
         - https://owasp.org/www-community/attacks/Server-Side_Request_Forgery
     pattern-sources:
@@ -182,8 +259,38 @@ rules:
           - metavariable-regex:
               metavariable: $KEY
               regex: '(?i)^[''"](HTTP_.*|REQUEST_URI|QUERY_STRING|PATH_INFO|PHP_SELF|PHP_AUTH_.*)[''"]$'
+      # Form API: what the user submitted in a form. Only when the receiver is a form state, not
+      # a field item, typed data or a config object, which have a getValue() too.
+      - patterns:
+          - pattern-either:
+              - pattern: $FORM_STATE->getValue(...)
+              - pattern: $FORM_STATE->getValues()
+              - pattern: $FORM_STATE->getUserInput()
+          - metavariable-regex:
+              metavariable: $FORM_STATE
+              regex: '(?s)^.*((\$|_|->|[Ss]ub)[Ff]orm_?[Ss]tate|[a-z0-9]FormState)(\(\))?(\s*->\s*cleanValues\(\))?$'
     # Encoding a value keeps it inside the query or path of a URL with a fixed host.
     pattern-sanitizers:
+      # An entity loaded by an id from the input: its fields come from the database, not from
+      # the request (a field a user filled in earlier is stored input, which the pattern rules
+      # such as #markup with a variable still see).
+      # Only an entity storage or an entity class: another ->load() (a template or file loader,
+      # a parser) may hand back the input itself.
+      - patterns:
+          - pattern-either:
+              - pattern: $STORAGE->load(...)
+              - pattern: $STORAGE->loadMultiple(...)
+              - pattern: $STORAGE->loadByProperties(...)
+          - metavariable-regex:
+              metavariable: $STORAGE
+              regex: '(?is).*storage(\(.*\))?$'
+      - patterns:
+          - pattern-either:
+              - pattern: $CLASS::load(...)
+              - pattern: $CLASS::loadMultiple(...)
+          - metavariable-regex:
+              metavariable: $CLASS
+              regex: '^(\\?([A-Za-z0-9_]+\\)*Entity\\[A-Za-z0-9_]+|Node|NodeType|Media|MediaType|Term|Vocabulary|File|User|Role|Comment|Paragraph|ParagraphsType|BlockContent|MenuLinkContent|Webform|WebformSubmission|Product|ProductVariation|Order|Store|PathAlias|Redirect)$'
       - pattern: rawurlencode(...)
       - pattern: urlencode(...)
       - pattern: http_build_query(...)
@@ -221,7 +328,7 @@ rules:
       taint_assume_safe_indexes: true
     severity: ERROR
     message: >-
-      A request parameter is placed in `#markup`, `#prefix`, `#suffix` or `#children` of a
+      User input (a request parameter or a submitted form value) is placed in `#markup`, `#prefix`, `#suffix` or `#children` of a
       render array. `#markup`, `#prefix` and `#suffix` pass only the admin XSS filter, which
       removes scripts but keeps most HTML (links, forms, images): the visitor's input becomes
       markup on your page. `#children` is not filtered at all. Use `#plain_text`, a `t()`
@@ -236,6 +343,10 @@ rules:
         True positive when the value reaches the page unfiltered. False positive when the
         value is validated by a strict check the rule cannot see (an integer cast, an
         in-array() check against a fixed list).
+        For a form value, check the element and how it is read: getValue() and getValues()
+        of a `select`, `radios` or `checkboxes` element are limited to its #options by the
+        Form API (not when the element sets #validated), a text value is not, and
+        getUserInput() is raw input for every element.
       references:
         - https://www.drupal.org/docs/7/security/writing-secure-code/handling-text-in-a-secure-fashion
     pattern-sources:
@@ -262,7 +373,37 @@ rules:
           - metavariable-regex:
               metavariable: $KEY
               regex: '(?i)^[''"](HTTP_.*|REQUEST_URI|QUERY_STRING|PATH_INFO|PHP_SELF|PHP_AUTH_.*)[''"]$'
+      # Form API: what the user submitted in a form. Only when the receiver is a form state, not
+      # a field item, typed data or a config object, which have a getValue() too.
+      - patterns:
+          - pattern-either:
+              - pattern: $FORM_STATE->getValue(...)
+              - pattern: $FORM_STATE->getValues()
+              - pattern: $FORM_STATE->getUserInput()
+          - metavariable-regex:
+              metavariable: $FORM_STATE
+              regex: '(?s)^.*((\$|_|->|[Ss]ub)[Ff]orm_?[Ss]tate|[a-z0-9]FormState)(\(\))?(\s*->\s*cleanValues\(\))?$'
     pattern-sanitizers:
+      # An entity loaded by an id from the input: its fields come from the database, not from
+      # the request (a field a user filled in earlier is stored input, which the pattern rules
+      # such as #markup with a variable still see).
+      # Only an entity storage or an entity class: another ->load() (a template or file loader,
+      # a parser) may hand back the input itself.
+      - patterns:
+          - pattern-either:
+              - pattern: $STORAGE->load(...)
+              - pattern: $STORAGE->loadMultiple(...)
+              - pattern: $STORAGE->loadByProperties(...)
+          - metavariable-regex:
+              metavariable: $STORAGE
+              regex: '(?is).*storage(\(.*\))?$'
+      - patterns:
+          - pattern-either:
+              - pattern: $CLASS::load(...)
+              - pattern: $CLASS::loadMultiple(...)
+          - metavariable-regex:
+              metavariable: $CLASS
+              regex: '^(\\?([A-Za-z0-9_]+\\)*Entity\\[A-Za-z0-9_]+|Node|NodeType|Media|MediaType|Term|Vocabulary|File|User|Role|Comment|Paragraph|ParagraphsType|BlockContent|MenuLinkContent|Webform|WebformSubmission|Product|ProductVariation|Order|Store|PathAlias|Redirect)$'
       - pattern: Xss::filter(...)
       - pattern: Xss::filterAdmin(...)
       - pattern: Html::escape(...)
@@ -300,7 +441,7 @@ rules:
       taint_assume_safe_indexes: true
     severity: ERROR
     message: >-
-      A request parameter becomes a file path. `../` in it reaches files outside the intended
+      User input (a request parameter or a submitted form value) becomes a file path. `../` in it reaches files outside the intended
       directory. Reduce the value to a file name with basename(), and check the resolved path
       is inside the directory with realpath() and a prefix check.
     metadata:
@@ -313,6 +454,10 @@ rules:
         True positive when the value is not reduced with basename() or compared with a
         fixed list of names. False positive when the value is an id looked up in a map that
         yields the real path.
+        For a form value, check the element and how it is read: getValue() and getValues()
+        of a `select`, `radios` or `checkboxes` element are limited to its #options by the
+        Form API (not when the element sets #validated), a text value is not, and
+        getUserInput() is raw input for every element.
       references:
         - https://owasp.org/www-community/attacks/Path_Traversal
     pattern-sources:
@@ -339,7 +484,37 @@ rules:
           - metavariable-regex:
               metavariable: $KEY
               regex: '(?i)^[''"](HTTP_.*|REQUEST_URI|QUERY_STRING|PATH_INFO|PHP_SELF|PHP_AUTH_.*)[''"]$'
+      # Form API: what the user submitted in a form. Only when the receiver is a form state, not
+      # a field item, typed data or a config object, which have a getValue() too.
+      - patterns:
+          - pattern-either:
+              - pattern: $FORM_STATE->getValue(...)
+              - pattern: $FORM_STATE->getValues()
+              - pattern: $FORM_STATE->getUserInput()
+          - metavariable-regex:
+              metavariable: $FORM_STATE
+              regex: '(?s)^.*((\$|_|->|[Ss]ub)[Ff]orm_?[Ss]tate|[a-z0-9]FormState)(\(\))?(\s*->\s*cleanValues\(\))?$'
     pattern-sanitizers:
+      # An entity loaded by an id from the input: its fields come from the database, not from
+      # the request (a field a user filled in earlier is stored input, which the pattern rules
+      # such as #markup with a variable still see).
+      # Only an entity storage or an entity class: another ->load() (a template or file loader,
+      # a parser) may hand back the input itself.
+      - patterns:
+          - pattern-either:
+              - pattern: $STORAGE->load(...)
+              - pattern: $STORAGE->loadMultiple(...)
+              - pattern: $STORAGE->loadByProperties(...)
+          - metavariable-regex:
+              metavariable: $STORAGE
+              regex: '(?is).*storage(\(.*\))?$'
+      - patterns:
+          - pattern-either:
+              - pattern: $CLASS::load(...)
+              - pattern: $CLASS::loadMultiple(...)
+          - metavariable-regex:
+              metavariable: $CLASS
+              regex: '^(\\?([A-Za-z0-9_]+\\)*Entity\\[A-Za-z0-9_]+|Node|NodeType|Media|MediaType|Term|Vocabulary|File|User|Role|Comment|Paragraph|ParagraphsType|BlockContent|MenuLinkContent|Webform|WebformSubmission|Product|ProductVariation|Order|Store|PathAlias|Redirect)$'
       - pattern: basename(...)
       - pattern: (int) $X
       - pattern: intval(...)
@@ -367,7 +542,7 @@ rules:
       taint_assume_safe_indexes: true
     severity: ERROR
     message: >-
-      A request parameter becomes the text of a t() call. The text is not escaped (only the
+      User input (a request parameter or a submitted form value) becomes the text of a t() call. The text is not escaped (only the
       placeholder values are), so it reaches the page as HTML, and it is looked up in the
       translation catalogue. Pass a constant string and give the value as a placeholder:
       `$this->t('Results for @term', ['@term' => $term])`.
@@ -380,6 +555,10 @@ rules:
       triage: >-
         True positive when the value reaches the text argument. A value that is first cast
         with (int) or compared against a fixed list is not reported or is a false positive.
+        For a form value, check the element and how it is read: getValue() and getValues()
+        of a `select`, `radios` or `checkboxes` element are limited to its #options by the
+        Form API (not when the element sets #validated), a text value is not, and
+        getUserInput() is raw input for every element.
       references:
         - https://www.drupal.org/docs/7/security/writing-secure-code/handling-text-in-a-secure-fashion
     pattern-sources:
@@ -406,7 +585,37 @@ rules:
           - metavariable-regex:
               metavariable: $KEY
               regex: '(?i)^[''"](HTTP_.*|REQUEST_URI|QUERY_STRING|PATH_INFO|PHP_SELF|PHP_AUTH_.*)[''"]$'
+      # Form API: what the user submitted in a form. Only when the receiver is a form state, not
+      # a field item, typed data or a config object, which have a getValue() too.
+      - patterns:
+          - pattern-either:
+              - pattern: $FORM_STATE->getValue(...)
+              - pattern: $FORM_STATE->getValues()
+              - pattern: $FORM_STATE->getUserInput()
+          - metavariable-regex:
+              metavariable: $FORM_STATE
+              regex: '(?s)^.*((\$|_|->|[Ss]ub)[Ff]orm_?[Ss]tate|[a-z0-9]FormState)(\(\))?(\s*->\s*cleanValues\(\))?$'
     pattern-sanitizers:
+      # An entity loaded by an id from the input: its fields come from the database, not from
+      # the request (a field a user filled in earlier is stored input, which the pattern rules
+      # such as #markup with a variable still see).
+      # Only an entity storage or an entity class: another ->load() (a template or file loader,
+      # a parser) may hand back the input itself.
+      - patterns:
+          - pattern-either:
+              - pattern: $STORAGE->load(...)
+              - pattern: $STORAGE->loadMultiple(...)
+              - pattern: $STORAGE->loadByProperties(...)
+          - metavariable-regex:
+              metavariable: $STORAGE
+              regex: '(?is).*storage(\(.*\))?$'
+      - patterns:
+          - pattern-either:
+              - pattern: $CLASS::load(...)
+              - pattern: $CLASS::loadMultiple(...)
+          - metavariable-regex:
+              metavariable: $CLASS
+              regex: '^(\\?([A-Za-z0-9_]+\\)*Entity\\[A-Za-z0-9_]+|Node|NodeType|Media|MediaType|Term|Vocabulary|File|User|Role|Comment|Paragraph|ParagraphsType|BlockContent|MenuLinkContent|Webform|WebformSubmission|Product|ProductVariation|Order|Store|PathAlias|Redirect)$'
       - pattern: (int) $X
       - pattern: intval(...)
       - pattern: Html::escape(...)
