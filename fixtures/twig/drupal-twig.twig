@@ -39,6 +39,7 @@
   {% autoescape # false
   %}
   {% endautoescape %}
+  {% autoescape false %}{{ user_input|raw }}{% endautoescape %} {# BAD: drupal-twig-autoescape-false, drupal-twig-raw-filter #}
   {% autoescape %}
     <p>{{ user_input }}</p>
   {% endautoescape %}

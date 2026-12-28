@@ -148,7 +148,8 @@ what these rules are for and where they are noisy:
 2. Add fixtures next to it: `ruleid:` before every line that must be reported, `ok:` before
    those that must not. PHP fixtures live in `rules/<file>.php`, routing fixtures in
    `rules/drupal-routing.test.yaml`. Twig cannot use annotations; lines of `fixtures/twig/*.twig`
-   that end with `{# BAD: <rule-id> #}` must be reported by that rule, other lines by none
+   that end with `{# BAD: <rule-id> #}` (ids separated by `, ` for several rules) must be
+   reported by those rules, other lines by none
    (checked by `scripts/check-twig-fixture.py`).
 3. `scripts/test-rules.sh` (local `semgrep` or the pinned Docker image), and the same fixtures
    on Opengrep: `scripts/test-rules.sh --engine opengrep`. Then regenerate the catalog:
@@ -176,7 +177,9 @@ Things that cost time here:
 
 ## Limits
 
-- The Twig rules are regular expressions, not a parser: a tag inside a Twig comment is reported too.
+- The Twig rules are regular expressions, not a parser: they match the text wherever it stands, so
+  a tag or filter inside a Twig comment or written as literal text (in a string or a
+  `{% verbatim %}` block) is reported too, although it switches no escaping off.
 - The taint rules know request input by how it is read (`$request->query->get()`,
   `$request->get()`, `$_GET`, client-controlled entries of `$_SERVER`, ...). A controller argument
   filled from a route parameter (`/item/{slug}`) is input too, but nothing in the code marks

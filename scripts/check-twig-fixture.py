@@ -3,8 +3,9 @@
 
 `semgrep --test` cannot annotate Twig: its annotation comment would end in `#}`, which the
 parser reads as part of the rule id. So a fixture line that must be reported ends with
-`{# BAD: <rule-id> #}`, and this script compares those lines and rule ids with the findings
-of a scan. Every other line must not be reported by any rule.
+`{# BAD: <rule-id> #}` (several rules: `{# BAD: <rule-id>, <rule-id> #}`), and this script
+compares those lines and rule ids with the findings of a scan. Every other line must not be
+reported by any rule.
 
     scan.json: output of `semgrep scan --json --config rules/drupal-twig.yml fixtures/twig`
 """
@@ -13,7 +14,9 @@ import re
 import sys
 from pathlib import Path
 
-MARKER = re.compile(r"\{# BAD: ([a-z0-9-]+) #\}\s*$")
+MARKER = re.compile(r"\{# BAD: ([a-z0-9-]+(?:, [a-z0-9-]+)*) #\}\s*$")
+# Anything that looks like a marker, so that a mistyped one fails instead of being ignored.
+NEAR_MARKER = re.compile(r"\{#[-~]?\s*bad\b", re.IGNORECASE)
 
 scan = json.loads(Path(sys.argv[1]).read_text())
 reported = {}
@@ -25,11 +28,12 @@ failed = False
 for fixture in sorted(Path("fixtures/twig").glob("*.twig")):
     expected = set()
     for number, line in enumerate(fixture.read_text().splitlines(), 1):
-        if "{# BAD" in line and not MARKER.search(line):
-            print(f"FAIL {fixture}:{number}: write the marker as `{{# BAD: <rule-id> #}}`")
+        if match := MARKER.search(line):
+            expected.update((number, rule) for rule in match.group(1).split(", "))
+        elif NEAR_MARKER.search(line):
+            print(f"FAIL {fixture}:{number}: write the marker as `{{# BAD: <rule-id> #}}` "
+                  "(several rules: `<rule-id>, <rule-id>`)")
             failed = True
-        elif match := MARKER.search(line):
-            expected.add((number, match.group(1)))
     got = reported.get(fixture.name, set())
     for number, rule in sorted(expected - got):
         print(f"FAIL {fixture}:{number}: expected {rule}, not reported")
