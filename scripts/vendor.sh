@@ -20,6 +20,12 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
+# macOS has shasum, not sha256sum; both write and check the same manifest format.
+if command -v sha256sum >/dev/null 2>&1; then SHA256SUM=(sha256sum)
+elif command -v shasum >/dev/null 2>&1; then SHA256SUM=(shasum -a 256)
+else echo "vendor.sh: neither sha256sum nor shasum found" >&2; exit 2
+fi
+
 if [ "${1:-}" = "--check" ]; then
   shift
   EXPECT=""; EXPECT_MANIFEST=""; AGAINST=""
@@ -44,14 +50,14 @@ if [ "${1:-}" = "--check" ]; then
   # Portable between GNU coreutils and BusyBox (the Semgrep image): no --strict or --quiet, the
   # line format is checked here instead.
   ! grep -qvE '^[0-9a-f]{64}  [^ ]' "$DEST/MANIFEST.sha256" || fail "$DEST/MANIFEST.sha256 has a malformed line"
-  (cd "$DEST" && sha256sum -c MANIFEST.sha256 >/dev/null 2>&1) || fail "$DEST differs from its manifest"
+  (cd "$DEST" && "${SHA256SUM[@]}" -c MANIFEST.sha256 >/dev/null 2>&1) || fail "$DEST differs from its manifest"
   COMMIT="$(sed -n 's/^commit: //p' "$DEST/VERSION")"
   [ -n "$COMMIT" ] || fail "$DEST/VERSION names no commit"
   # VERSION is a label written by whoever made the copy; it proves nothing by itself.
   [ -z "$EXPECT" ] || [ "$COMMIT" = "$EXPECT" ] || fail "the copy is from $COMMIT, expected $EXPECT"
   # The content pin: the hash of the manifest, which in turn fixes the hash of every file.
   if [ -n "$EXPECT_MANIFEST" ]; then
-    actual="$(sha256sum "$DEST/MANIFEST.sha256" | cut -d' ' -f1)"
+    actual="$("${SHA256SUM[@]}" "$DEST/MANIFEST.sha256" | cut -d' ' -f1)"
     [ "$actual" = "$EXPECT_MANIFEST" ] || fail "the manifest hash is $actual, expected $EXPECT_MANIFEST"
   fi
   if [ -n "$AGAINST" ]; then
@@ -116,5 +122,5 @@ A copy of the Drupal rules and scan scripts of drupal-sast-rules, taken at one e
 from the project root) fails when a file differs from the manifest or a file was added. To change a rule, change it in drupal-sast-rules and copy it again.
 EOT
 printf 'commit: %s\ndate: %s\nsource: drupal-sast-rules\n' "$COMMIT" "$(git -C "$HERE" show -s --format=%cI HEAD)" > "$DEST/VERSION"
-(cd "$DEST" && find . -type f ! -name MANIFEST.sha256 | sed 's#^\./##' | sort | xargs sha256sum > MANIFEST.sha256)
+(cd "$DEST" && find . -type f ! -name MANIFEST.sha256 | sed 's#^\./##' | sort | xargs "${SHA256SUM[@]}" > MANIFEST.sha256)
 echo "copied $(wc -l < "$DEST/MANIFEST.sha256") files at $COMMIT into $DEST"

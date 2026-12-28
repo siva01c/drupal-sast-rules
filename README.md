@@ -90,7 +90,7 @@ file. `--check` refuses a copy with a changed file, an extra file, a symlink, a 
 manifest hash (`--expect-manifest`, the content pin) or a different commit label
 (`--expect-commit`); the copy carries its own `vendor.sh`, so CI runs
 `.sast/scripts/vendor.sh --check --expect-manifest <sha256> .sast` without access to this
-repository. `sha256sum .sast/MANIFEST.sha256` gives the value for the workflow.
+repository. `sha256sum .sast/MANIFEST.sha256` (macOS: `shasum -a 256`) gives the value for the workflow.
 
 What this does and does not prove: the manifest, VERSION and the script live in the copy, so a
 pull request can change them together with the rules. The check finds accidental edits and a

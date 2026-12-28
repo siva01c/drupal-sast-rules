@@ -62,16 +62,22 @@ if [ "$GOT" != "$SHA256" ]; then
   die "checksum mismatch for $ASSET"
 fi
 echo "$DEST/opengrep: $ASSET, SHA-256 OK"
+
+# The signature is checked before the binary becomes executable; a failed check removes it, so
+# scan.sh cannot pick up a rejected binary from .bin.
+if command -v cosign >/dev/null 2>&1; then
+  if ! curl -fsSL -o "$DEST/opengrep.sig" "$BASE/$ASSET.sig" \
+    || ! curl -fsSL -o "$DEST/opengrep.cert" "$BASE/$ASSET.cert" \
+    || ! cosign verify-blob "$DEST/opengrep" --certificate "$DEST/opengrep.cert" --signature "$DEST/opengrep.sig" \
+      --certificate-identity "https://github.com/opengrep/opengrep/.github/workflows/rolling-release.yml@refs/heads/main" \
+      --certificate-oidc-issuer https://token.actions.githubusercontent.com; then
+    rm -f "$DEST/opengrep" "$DEST/opengrep.sig" "$DEST/opengrep.cert"
+    die "signature check failed for $ASSET"
+  fi
+fi
 chmod +x "$DEST/opengrep"
 
-if command -v cosign >/dev/null 2>&1; then
-  curl -fsSL -o "$DEST/opengrep.sig" "$BASE/$ASSET.sig"
-  curl -fsSL -o "$DEST/opengrep.cert" "$BASE/$ASSET.cert"
-  cosign verify-blob "$DEST/opengrep" --certificate "$DEST/opengrep.cert" --signature "$DEST/opengrep.sig" \
-    --certificate-identity "https://github.com/opengrep/opengrep/.github/workflows/rolling-release.yml@refs/heads/main" \
-    --certificate-oidc-issuer https://token.actions.githubusercontent.com
-fi
 # Only a binary built for this machine runs; one fetched for another platform is not started.
-if [ -z "${OPENGREP_PLATFORM:-}" ]; then
+if [ "$PLATFORM" = "$(uname -s)-$(uname -m)" ]; then
   "$DEST/opengrep" --version
 fi
