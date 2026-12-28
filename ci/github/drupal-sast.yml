@@ -58,8 +58,9 @@ jobs:
       - name: Scan
         # Fails the job on a finding of severity ERROR; warnings are reported only. --strict
         # also fails it when a file could not be fully analysed (a parse error or a timeout),
-        # so a file the engine skipped cannot hide a finding. Files that never parse (some
-        # Drupal config YAML) belong in `.semgrepignore`; drop --strict only if you accept
+        # so a file the engine skipped cannot hide a finding. List files that never parse
+        # (some Drupal config YAML) in a file passed with --known-partial (README), not in
+        # `.semgrepignore`, which hides them from every rule; drop --strict only if you accept
         # the risk. --disable-nosem: a pull request cannot silence a finding with a
         # `nosemgrep` comment. It can still add paths to `.semgrepignore`, so put that file,
         # this workflow and `.sast/` under a code owner.
