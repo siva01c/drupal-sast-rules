@@ -2,7 +2,7 @@
 # use the `generic` language and regular expressions.
 #
 # Tests: fixtures/twig/*.twig, checked by scripts/check-twig-fixture.py (a line that ends
-# with `{# BAD #}` must be reported); `semgrep --test` cannot annotate Twig.
+# with `{# BAD: <rule-id> #}` must be reported by that rule); `semgrep --test` cannot annotate Twig.
 
 rules:
   - id: drupal-twig-raw-filter

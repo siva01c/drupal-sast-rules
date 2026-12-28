@@ -148,9 +148,10 @@ what these rules are for and where they are noisy:
 2. Add fixtures next to it: `ruleid:` before every line that must be reported, `ok:` before
    those that must not. PHP fixtures live in `rules/<file>.php`, routing fixtures in
    `rules/drupal-routing.test.yaml`. Twig cannot use annotations; lines of `fixtures/twig/*.twig`
-   that end with `{# BAD #}` must be reported (checked by `scripts/check-twig-fixture.py`).
+   that end with `{# BAD: <rule-id> #}` must be reported by that rule, other lines by none
+   (checked by `scripts/check-twig-fixture.py`).
 3. `scripts/test-rules.sh` (local `semgrep` or the pinned Docker image), and the same fixtures
-   on Opengrep: `.bin/opengrep test rules/`. Then regenerate the catalog:
+   on Opengrep: `scripts/test-rules.sh --engine opengrep`. Then regenerate the catalog:
    `python3 scripts/gen-rules-doc.py > docs/rules.md`.
 4. After a change to `scripts/scan.sh` or `scripts/vendor.sh`: `scripts/test-scripts.sh`
    (commit first; `vendor.sh` refuses an uncommitted tree).
