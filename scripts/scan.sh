@@ -86,7 +86,7 @@ case "$FAIL_ON" in error|warning|info|none) ;; *) die "--fail-on must be error, 
 # INTERFILE_DEPTH in the environment applies to --interfile runs only; the option without it is a mistake.
 [ "$DEPTH_GIVEN" = 1 ] && [ "$INTERFILE" = 0 ] && die "--interfile-depth needs --interfile"
 if [ "$INTERFILE" = 1 ] && [ -n "$INTERFILE_DEPTH" ]; then
-  [[ "$INTERFILE_DEPTH" =~ ^-?[0-9]+$ ]] || die "--interfile-depth must be a whole number (-1: no limit)"
+  [[ "$INTERFILE_DEPTH" =~ ^(-1|[0-9]+)$ ]] || die "--interfile-depth must be a whole number >= 0, or -1 for no limit"
 fi
 
 case "$ENGINE" in
@@ -548,6 +548,8 @@ partial = [e for e in partial if e not in interfile_notes]
 for e in interfile_notes:
     text = " ".join(str(e.get("message", "")).replace("SemgrepWarning:", "").split())
     text = re.sub(r"rule \S*?([^.\s]+):", r"rule \1:", text)   # the rule id without the path prefix
+    if len(text) > 400:   # the engine lists every file left out of the graph: keep the log readable
+        text = text[:400] + " ..."
     print(f"note: interfile: {text}", file=sys.stderr)
 # A timeout is never tolerated: the file was not analysed at all.
 tolerated = [e for e in partial if (e.get("path"), kind(e)) in known and "imeout" not in kind(e)]
