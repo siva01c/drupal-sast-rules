@@ -42,7 +42,7 @@ rules:
       taint_assume_safe_numbers: true
     severity: ERROR
     message: >-
-      A value from the URL (location.hash, location.search, location.href, document.URL,
+      A value from the URL (location.hash, location.search, location.href, location.pathname, document.URL,
       document.referrer), window.name or a postMessage event without an origin check is written
       to the page as HTML. Anyone who can send a link (or open the page in a window) chooses that
       value. Write it as text (`textContent`, jQuery `.text()`), or escape it with
@@ -76,7 +76,7 @@ rules:
               - pattern: document.location.$PROP
           - metavariable-regex:
               metavariable: $PROP
-              regex: '^(hash|search|href)$'
+              regex: '^(hash|search|href|pathname)$'
       - pattern: document.URL
       - pattern: document.documentURI
       - pattern: document.referrer

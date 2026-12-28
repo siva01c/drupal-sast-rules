@@ -251,3 +251,9 @@
     return [a, b, c, d, e, f, g];
   }
 })(jQuery, Drupal, drupalSettings, once);
+
+// The path of the URL is input too.
+function fromPath(box) {
+  // ruleid: drupal-js-dom-xss-from-url
+  box.innerHTML = decodeURIComponent(location.pathname);
+}

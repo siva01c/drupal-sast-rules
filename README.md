@@ -239,6 +239,13 @@ Things that cost time here:
   in `$(html)`. AJAX
   responses are recognised for `$.ajax`, `$.get`, `$.post`, `$.getJSON` and `fetch()`, not
   for `Drupal.ajax`, whose commands insert server-rendered markup by design.
+  Known gaps: a value written to an element's `textContent`, `innerText` or `value` and read
+  back from it (`input.value = hash; box.innerHTML = input.value`) is not followed, because
+  such a write marks the element safe so that inserting the element itself is not reported.
+  `postMessage` data is a source only in a handler written inline in `addEventListener` /
+  `onmessage` (a named handler function is not checked), and any `if` that reads
+  `event.origin` counts as a check, however weak. `Drupal.t()` with a variable bound to a
+  constant string may pass as a literal on engines that propagate constants.
 - A behavior of a few thousand lines in one function takes the JavaScript taint rules about
   2 s each on one core (Opengrep, a 2,500-line theme file). On a busy machine that can pass
   the engines' default timeout of 5 s per rule and file, which `--strict` reports as a failure;
