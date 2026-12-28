@@ -24,6 +24,21 @@
   {% autoescape false # the block prints trusted markup only {# BAD #}
   %}
   {% endautoescape %}
+  {% autoescape ((false)) %} {# BAD #}
+  {% endautoescape %}
+  {% autoescape # why {# BAD #}
+  false %}
+  {% endautoescape %}
+  {% # why {# BAD #}
+  autoescape false %}
+  {% endautoescape %}
+  {% autoescape ( # why {# BAD #}
+    false # why
+  ) %}
+  {% endautoescape %}
+  {% autoescape # false
+  %}
+  {% endautoescape %}
   {% autoescape %}
     <p>{{ user_input }}</p>
   {% endautoescape %}

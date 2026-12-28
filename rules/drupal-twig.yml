@@ -59,7 +59,7 @@ rules:
     paths:
       include:
         - "*.twig"
-    # Twig accepts the constant as `false` or `FALSE`, also in parentheses; `{%-` and `{%~` trim
-    # whitespace. An inline comment (`# ...`, Twig 3.15+) runs to the end of the line, so the
-    # tag can only close on a later line.
-    pattern-regex: '\{%[-~]?\s*autoescape(\s+|\s*\(\s*)(false|FALSE)(\s*\))?\s*(#[^\n]*\n\s*)*[-~]?%\}'
+    # Twig accepts the constant as `false` or `FALSE`, also in any number of parentheses; `{%-` and
+    # `{%~` trim whitespace. An inline comment (`# ...`, Twig 3.15+) runs to the end of the line and
+    # may stand in any gap, so each gap is `(\s|#[^\n]*\n)*`.
+    pattern-regex: '\{%[-~]?(\s|#[^\n]*\n)*autoescape\b(\s|#[^\n]*\n)*(\((\s|#[^\n]*\n)*)*(false|FALSE)((\s|#[^\n]*\n)*\))*(\s|#[^\n]*\n)*[-~]?%\}'
