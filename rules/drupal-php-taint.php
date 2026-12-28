@@ -8,6 +8,7 @@
 
 use Drupal\Component\Utility\Html;
 use Drupal\Component\Utility\Xss;
+use Drupal\Core\Form\FormStateInterface;
 use Drupal\Core\Routing\TrustedRedirectResponse;
 use Symfony\Component\HttpFoundation\Request;
 
@@ -149,6 +150,59 @@ class TaintFixture {
     $h = ['#children' => $term];
     // ok: drupal-xss-markup-from-request
     $i = ['#prefix' => '<div class="' . Html::escape($term) . '">'];
+  }
+
+}
+
+// Form API input: values from $form_state are sources like request parameters.
+class TaintFormFixture {
+
+  public function submitForm(array &$form, FormStateInterface $form_state) {
+    $name = $form_state->getValue('name');
+    // ruleid: drupal-sqli-from-request
+    $this->database->query("SELECT * FROM {users} WHERE name = '" . $name . "'");
+    $values = $form_state->getValues();
+    // ruleid: drupal-ssrf-from-request
+    $this->httpClient->request('GET', $values['feed_url']);
+    $input = $form_state->getUserInput();
+    // ruleid: drupal-path-traversal-from-request
+    readfile('/var/data/' . $input['file']);
+    // ruleid: drupal-open-redirect-from-request
+    $form_state->setResponse(new TrustedRedirectResponse($form_state->getValue('next')));
+    // ruleid: drupal-translation-string-from-request
+    $this->messenger()->addStatus($this->t($form_state->getValue('message')));
+    // ruleid: drupal-sqli-from-request
+    $this->database->query("SELECT 1 FROM {t} WHERE a = '" . $form_state->getValue(['group', 'a']) . "'");
+    // ok: drupal-sqli-from-request
+    $this->database->query('SELECT * FROM {users} WHERE name = :name', [':name' => $name]);
+    // ok: drupal-sqli-from-request
+    $this->database->query('SELECT * FROM {users} WHERE uid = ' . (int) $form_state->getValue('uid'));
+    $labels = ['a' => 'Alpha', 'b' => 'Beta'];
+    $choice = $form_state->getValue('choice');
+    // ok: drupal-translation-string-from-request
+    $this->messenger()->addStatus($this->t($labels[$choice]));
+    // ok: drupal-path-traversal-from-request
+    readfile('/var/data/' . basename($input['file']));
+  }
+
+  public function previewCallback(array &$form, FormStateInterface $formState) {
+    // ruleid: drupal-xss-markup-from-request
+    return ['#markup' => '<p>' . $formState->getValue('preview') . '</p>'];
+  }
+
+  public function rebuild() {
+    // ruleid: drupal-sqli-from-request
+    $this->database->query("SELECT 1 FROM {t} WHERE a = '" . $this->formState->getValue('a') . "'");
+  }
+
+  // getValue() of a field item, typed data or a config object is not form input.
+  public function notAFormState($entity, $item) {
+    // ok: drupal-sqli-from-request
+    $this->database->query("SELECT 1 FROM {t} WHERE a = '" . $entity->get('title')->getValue() . "'");
+    // ok: drupal-xss-markup-from-request
+    $a = ['#markup' => $item->getValue()['value']];
+    // ok: drupal-xss-markup-from-request
+    $b = ['#markup' => $this->state->getValues()];
   }
 
 }

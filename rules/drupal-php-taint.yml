@@ -1,9 +1,13 @@
 # Taint rules for Drupal 10/11 custom PHP: request input (query, body, cookies, headers,
-# superglobals) that reaches a dangerous call without being validated or cast. The sources
-# are the same in every rule; they are repeated because YAML anchors do not survive a
-# merge of rule files.
+# superglobals, submitted form values) that reaches a dangerous call without being validated
+# or cast. The sources are the same in every rule; they are repeated because YAML anchors do
+# not survive a merge of rule files.
 #
-# Sources are what the request object and the superglobals hand out. An argument of a
+# Sources are what the request object, the superglobals and the form state hand out. Form
+# values: getValue() and getValues() return the values after element validation, so a
+# `select`, `radios` or `checkboxes` value is one of its #options (unless the element sets
+# #validated), while a `textfield` or `textarea` value is whatever the user typed;
+# getUserInput() is the raw input before any validation. An argument of a
 # controller method that Drupal fills from a route parameter (`/item/{slug}`) is input too,
 # but nothing in the code marks it, so it is not a source here.
 # The request URI itself (getRequestUri(), getPathInfo()) is not a source either: code that
@@ -40,6 +44,8 @@ rules:
         True positive when the redirect target is not checked against a list of your own
         hosts or routes. False positive when the value is first validated with an allow-list
         the rule cannot see (add the check as a sanitizer in a project copy of this rule).
+        For a form value, check the element: a `select`, `radios` or `checkboxes` value
+        is limited to its #options by the Form API, a text value is not.
       references:
         - https://www.drupal.org/node/2023537
     pattern-sources:
@@ -66,6 +72,16 @@ rules:
           - metavariable-regex:
               metavariable: $KEY
               regex: '(?i)^[''"](HTTP_.*|REQUEST_URI|QUERY_STRING|PATH_INFO|PHP_SELF|PHP_AUTH_.*)[''"]$'
+      # Form API: what the user submitted in a form. Only when the receiver is a form state, not
+      # a field item, typed data or a config object, which have a getValue() too.
+      - patterns:
+          - pattern-either:
+              - pattern: $FORM_STATE->getValue(...)
+              - pattern: $FORM_STATE->getValues()
+              - pattern: $FORM_STATE->getUserInput()
+          - metavariable-regex:
+              metavariable: $FORM_STATE
+              regex: '(?i).*form_?state$'
     pattern-sinks:
       - patterns:
           - pattern: new TrustedRedirectResponse($URL, ...)
@@ -91,6 +107,8 @@ rules:
         True positive when the value is part of the SQL string. False positive when it only
         appears in the placeholder arguments, which the rule does not report because the
         sink is the first argument.
+        For a form value, check the element: a `select`, `radios` or `checkboxes` value
+        is limited to its #options by the Form API, a text value is not.
       references:
         - https://www.drupal.org/docs/drupal-apis/database-api/static-queries
         - https://api.drupal.org/api/drupal/core%21lib%21Drupal%21Core%21Database%21database.api.php/group/database/main
@@ -118,6 +136,16 @@ rules:
           - metavariable-regex:
               metavariable: $KEY
               regex: '(?i)^[''"](HTTP_.*|REQUEST_URI|QUERY_STRING|PATH_INFO|PHP_SELF|PHP_AUTH_.*)[''"]$'
+      # Form API: what the user submitted in a form. Only when the receiver is a form state, not
+      # a field item, typed data or a config object, which have a getValue() too.
+      - patterns:
+          - pattern-either:
+              - pattern: $FORM_STATE->getValue(...)
+              - pattern: $FORM_STATE->getValues()
+              - pattern: $FORM_STATE->getUserInput()
+          - metavariable-regex:
+              metavariable: $FORM_STATE
+              regex: '(?i).*form_?state$'
     pattern-sanitizers:
       - pattern: (int) $X
       - pattern: intval(...)
@@ -156,6 +184,8 @@ rules:
         True positive when the value is used as the whole URL or its host. False positive when
         it only fills a path or a query value on a fixed host (then the finding is in the
         sink, not the source: build the URL with a fixed host and encode the value).
+        For a form value, check the element: a `select`, `radios` or `checkboxes` value
+        is limited to its #options by the Form API, a text value is not.
       references:
         - https://owasp.org/www-community/attacks/Server-Side_Request_Forgery
     pattern-sources:
@@ -182,6 +212,16 @@ rules:
           - metavariable-regex:
               metavariable: $KEY
               regex: '(?i)^[''"](HTTP_.*|REQUEST_URI|QUERY_STRING|PATH_INFO|PHP_SELF|PHP_AUTH_.*)[''"]$'
+      # Form API: what the user submitted in a form. Only when the receiver is a form state, not
+      # a field item, typed data or a config object, which have a getValue() too.
+      - patterns:
+          - pattern-either:
+              - pattern: $FORM_STATE->getValue(...)
+              - pattern: $FORM_STATE->getValues()
+              - pattern: $FORM_STATE->getUserInput()
+          - metavariable-regex:
+              metavariable: $FORM_STATE
+              regex: '(?i).*form_?state$'
     # Encoding a value keeps it inside the query or path of a URL with a fixed host.
     pattern-sanitizers:
       - pattern: rawurlencode(...)
@@ -236,6 +276,8 @@ rules:
         True positive when the value reaches the page unfiltered. False positive when the
         value is validated by a strict check the rule cannot see (an integer cast, an
         in-array() check against a fixed list).
+        For a form value, check the element: a `select`, `radios` or `checkboxes` value
+        is limited to its #options by the Form API, a text value is not.
       references:
         - https://www.drupal.org/docs/7/security/writing-secure-code/handling-text-in-a-secure-fashion
     pattern-sources:
@@ -262,6 +304,16 @@ rules:
           - metavariable-regex:
               metavariable: $KEY
               regex: '(?i)^[''"](HTTP_.*|REQUEST_URI|QUERY_STRING|PATH_INFO|PHP_SELF|PHP_AUTH_.*)[''"]$'
+      # Form API: what the user submitted in a form. Only when the receiver is a form state, not
+      # a field item, typed data or a config object, which have a getValue() too.
+      - patterns:
+          - pattern-either:
+              - pattern: $FORM_STATE->getValue(...)
+              - pattern: $FORM_STATE->getValues()
+              - pattern: $FORM_STATE->getUserInput()
+          - metavariable-regex:
+              metavariable: $FORM_STATE
+              regex: '(?i).*form_?state$'
     pattern-sanitizers:
       - pattern: Xss::filter(...)
       - pattern: Xss::filterAdmin(...)
@@ -313,6 +365,8 @@ rules:
         True positive when the value is not reduced with basename() or compared with a
         fixed list of names. False positive when the value is an id looked up in a map that
         yields the real path.
+        For a form value, check the element: a `select`, `radios` or `checkboxes` value
+        is limited to its #options by the Form API, a text value is not.
       references:
         - https://owasp.org/www-community/attacks/Path_Traversal
     pattern-sources:
@@ -339,6 +393,16 @@ rules:
           - metavariable-regex:
               metavariable: $KEY
               regex: '(?i)^[''"](HTTP_.*|REQUEST_URI|QUERY_STRING|PATH_INFO|PHP_SELF|PHP_AUTH_.*)[''"]$'
+      # Form API: what the user submitted in a form. Only when the receiver is a form state, not
+      # a field item, typed data or a config object, which have a getValue() too.
+      - patterns:
+          - pattern-either:
+              - pattern: $FORM_STATE->getValue(...)
+              - pattern: $FORM_STATE->getValues()
+              - pattern: $FORM_STATE->getUserInput()
+          - metavariable-regex:
+              metavariable: $FORM_STATE
+              regex: '(?i).*form_?state$'
     pattern-sanitizers:
       - pattern: basename(...)
       - pattern: (int) $X
@@ -380,6 +444,8 @@ rules:
       triage: >-
         True positive when the value reaches the text argument. A value that is first cast
         with (int) or compared against a fixed list is not reported or is a false positive.
+        For a form value, check the element: a `select`, `radios` or `checkboxes` value
+        is limited to its #options by the Form API, a text value is not.
       references:
         - https://www.drupal.org/docs/7/security/writing-secure-code/handling-text-in-a-secure-fashion
     pattern-sources:
@@ -406,6 +472,16 @@ rules:
           - metavariable-regex:
               metavariable: $KEY
               regex: '(?i)^[''"](HTTP_.*|REQUEST_URI|QUERY_STRING|PATH_INFO|PHP_SELF|PHP_AUTH_.*)[''"]$'
+      # Form API: what the user submitted in a form. Only when the receiver is a form state, not
+      # a field item, typed data or a config object, which have a getValue() too.
+      - patterns:
+          - pattern-either:
+              - pattern: $FORM_STATE->getValue(...)
+              - pattern: $FORM_STATE->getValues()
+              - pattern: $FORM_STATE->getUserInput()
+          - metavariable-regex:
+              metavariable: $FORM_STATE
+              regex: '(?i).*form_?state$'
     pattern-sanitizers:
       - pattern: (int) $X
       - pattern: intval(...)
