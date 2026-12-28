@@ -10,4 +10,17 @@
   <p>{{ label|striptags|e }}</p>
   <p>{{ drawing_name }}</p>
   <p>{{ 'a raw string' }}</p>
+  {% autoescape false %} {# BAD #}
+    <p>{{ user_input }}</p>
+  {% endautoescape %}
+  {%- autoescape FALSE -%} {# BAD #}
+  {%- endautoescape -%}
+  {%~autoescape	false~%} {# BAD #}
+  {%~ endautoescape ~%}
+  {% autoescape %}
+    <p>{{ user_input }}</p>
+  {% endautoescape %}
+  {% autoescape 'html' %}{% endautoescape %}
+  {% autoescape 'js' %}{% endautoescape %}
+  <p>{{ autoescape_false_label }}</p>
 </div>

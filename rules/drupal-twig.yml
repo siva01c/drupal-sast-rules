@@ -30,3 +30,32 @@ rules:
       include:
         - "*.twig"
     pattern-regex: '\|\s*raw\b'
+
+  - id: drupal-twig-autoescape-false
+    languages: [generic]
+    severity: WARNING
+    message: >-
+      `{% autoescape false %}` switches off Twig's automatic escaping for every value printed
+      up to `{% endautoescape %}`, not for one value as `raw` does, so a variable added to the
+      block later is printed unescaped too. Remove the tag and print trusted markup as a
+      render array, or escape the user-controlled parts in PHP (Xss::filter(), a text format).
+    metadata:
+      category: security
+      asvs: ["V1.2.1"]
+      cwe: ["CWE-79: Improper Neutralization of Input During Web Page Generation"]
+      owasp: ["A03:2021 - Injection"]
+      confidence: MEDIUM
+      triage: >-
+        Check every value printed inside the block. True positive when any of them can contain
+        text a user typed (a field, a request value, a comment) that a text format has not
+        filtered. False positive when the block prints only literals or markup Drupal already
+        marked safe (a rendered field with a text format, a render array), which Twig does not
+        escape twice anyway; then the tag is unnecessary and can go. `{% autoescape %}` and
+        `{% autoescape 'js' %}` choose a strategy and are not reported.
+      references:
+        - https://twig.symfony.com/doc/3.x/tags/autoescape.html
+    paths:
+      include:
+        - "*.twig"
+    # Twig accepts the constant as `false` or `FALSE`; `{%-` and `{%~` trim whitespace.
+    pattern-regex: '\{%[-~]?\s*autoescape\s+(false|FALSE)\s*[-~]?%\}'

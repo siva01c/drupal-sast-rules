@@ -4,7 +4,7 @@ Static-analysis rules for Drupal 10/11 custom code, for [Opengrep](https://githu
 and Semgrep CE (the rule syntax is the same), with ready-to-copy CI jobs for GitHub Actions and
 GitLab CI.
 
-- **27 rules** for custom PHP, `*.routing.yml` and Twig: unsafe queries and output, request
+- **28 rules** for custom PHP, `*.routing.yml` and Twig: unsafe queries and output, request
   input reaching redirects, SQL, file paths and HTTP requests, missing CSRF and access checks on
   routes, disabled protections and information disclosure. Catalog with the reason, triage hints
   and source of each rule: [docs/rules.md](docs/rules.md).
@@ -111,7 +111,7 @@ listed entry no longer needs to be there.
 | `rules/drupal-php-hardening.yml` | PHP | `accessCheck(FALSE)`, `unserialize()` without `allowed_classes`, exception messages in responses and messenger output, `t()` with built strings, disabled TLS verification, shell commands and `eval()` with variables, `inline_template` from a variable, HTTP requests to variable URLs (audit) |
 | `rules/drupal-php-taint.yml` | PHP, taint | request input to `TrustedRedirectResponse`, raw SQL, HTTP request URLs, `#markup` / `#prefix` / `#suffix` / `#children`, the text of `t()`, file paths |
 | `rules/drupal-routing.yml` | `*.routing.yml` | route without an access requirement, POST/PUT/PATCH/DELETE without CSRF requirement, `_access: 'TRUE'` on `/admin` paths and on state-changing methods |
-| `rules/drupal-twig.yml` | Twig | the `raw` filter |
+| `rules/drupal-twig.yml` | Twig | the `raw` filter, `{% autoescape false %}` |
 
 Where the patterns come from: the Drupal change records and documentation for the routing
 CSRF requirement ([node/2133117](https://www.drupal.org/node/2133117)), `TrustedRedirectResponse`
@@ -175,7 +175,7 @@ Things that cost time here:
 
 ## Limits
 
-- The Twig rule is a regular expression, not a parser.
+- The Twig rules are regular expressions, not a parser: a tag inside a Twig comment is reported too.
 - The taint rules know request input by how it is read (`$request->query->get()`,
   `$request->get()`, `$_GET`, client-controlled entries of `$_SERVER`, ...). A controller argument
   filled from a route parameter (`/item/{slug}`) is input too, but nothing in the code marks
