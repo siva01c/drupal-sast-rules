@@ -4,10 +4,10 @@ Static-analysis rules for Drupal 10/11 custom code, for [Opengrep](https://githu
 and Semgrep CE (the rule syntax is the same), with ready-to-copy CI jobs for GitHub Actions and
 GitLab CI.
 
-- **28 rules** for custom PHP, `*.routing.yml` and Twig: unsafe queries and output, request
+- **29 rules** for custom PHP, `*.routing.yml` and Twig: unsafe queries and output, request
   input reaching redirects, SQL, file paths and HTTP requests, missing CSRF and access checks on
-  routes, disabled protections and information disclosure. Catalog with the reason, triage hints
-  and source of each rule: [docs/rules.md](docs/rules.md).
+  routes, disabled protections (the form token included) and information disclosure. Catalog
+  with the reason, triage hints and source of each rule: [docs/rules.md](docs/rules.md).
 - **Tested.** Every rule has fixtures with lines it must report (`ruleid:`) and lines it must
   not (`ok:`); `scripts/test-rules.sh` runs them, and CI runs them on both engines.
 - **One scan command** for both engines and both CI systems: `scripts/scan.sh`.
@@ -113,7 +113,7 @@ listed entry no longer needs to be there.
 | File | Language | Rules |
 | --- | --- | --- |
 | `rules/drupal-php.yml` | PHP | SQL built by concatenation, `#markup` and `Markup::create()` with variables, superglobals (`$_SERVER` included), static `\Drupal::` calls in DI classes, debug output |
-| `rules/drupal-php-hardening.yml` | PHP | `accessCheck(FALSE)`, `unserialize()` without `allowed_classes`, exception messages in responses and messenger output, `t()` with built strings, disabled TLS verification, shell commands and `eval()` with variables, `inline_template` from a variable, HTTP requests to variable URLs (audit) |
+| `rules/drupal-php-hardening.yml` | PHP | `accessCheck(FALSE)`, `unserialize()` without `allowed_classes`, exception messages in responses and messenger output, `t()` with built strings, disabled TLS verification, `#token` set to FALSE on a form, shell commands and `eval()` with variables, `inline_template` from a variable, HTTP requests to variable URLs (audit) |
 | `rules/drupal-php-taint.yml` | PHP, taint | request input and submitted form values to `TrustedRedirectResponse`, raw SQL, HTTP request URLs, `#markup` / `#prefix` / `#suffix` / `#children`, the text of `t()`, file paths |
 | `rules/drupal-routing.yml` | `*.routing.yml` | route without an access requirement, POST/PUT/PATCH/DELETE without CSRF requirement, `_access: 'TRUE'` on `/admin` paths and on state-changing methods |
 | `rules/drupal-twig.yml` | Twig | the `raw` filter, `{% autoescape false %}` |
