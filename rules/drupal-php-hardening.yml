@@ -221,7 +221,12 @@ rules:
         reported where it is built, whatever it is used for; an interpolated string
         ("//{$id}") is not seen. sprintf() is checked only when the host placeholder is the
         first conversion of the format: a host placed by a later or positional placeholder
-        (`'%s://%s'`, `'%2$s'`) is not reported.
+        (`'%s://%s'`, `'%2$s'`) is not reported. A value followed by `@` in the same expression or
+        format (`'ftp://' . (int) $uid . '@files.example.com'`) is the user name, not the host,
+        and is not reported; an `@` appended in a later statement is not seen, so
+        `$url = 'ftp://' . (int) $uid; $url .= '@files.example.com';` is still reported. A host
+        whose `//user` and `@` are in different statements (`$url .= '@' . (int) $ip`) is not
+        reported: a bare `'@' . $number` is the Unix-timestamp form of DateTime.
       references:
         - https://www.drupal.org/node/2023537
     pattern-sources:
@@ -245,7 +250,10 @@ rules:
       - patterns:
           - pattern-either:
               - pattern: '"=~/\/\/([^\/?#]*@)?$/" . $NUM'
-              - pattern: sprintf("=~/^(?:[^%]|%%)*\/\/((?:[^\/?#%]|%%)*@)?%(?!%)(1\$|(?![0-9]+\$))/", $NUM, ...)
+              - pattern: sprintf("=~/^(?:[^%]|%%)*\/\/((?:[^\/?#%]|%%)*@)?%(?!%)(1\$|(?![0-9]+\$))(?![^\/?#]*@)/", $NUM, ...)
+          # Followed by `@` before the next `/`, `?` or `#`: the value is the user name of the
+          # userinfo (`ftp://%d@files.example.com/`), and the host after it is fixed.
+          - pattern-not-inside: '"=~/\/\/([^\/?#]*@)?$/" . $USER_NUM . "=~/^[^\/?#]*@/"'
           - focus-metavariable: $NUM
 
   - id: drupal-tls-verification-disabled

@@ -286,8 +286,8 @@ Things that cost time here:
 
 - The Twig rules are regular expressions, not a parser: they match the text wherever it stands, so
   a tag or filter inside a Twig comment or written as literal text (in a string or a
-  `{% verbatim %}` block) is reported too, although it has no effect there. The `t` /
-  `trans` rule looks only at the text before the filter: a variable that holds a fixed string
+  `{% verbatim %}` block) is reported too, although it has no effect there; only the `t` /
+  `trans` rule skips `{# ... #}` comments. That rule looks only at the text before the filter: a variable that holds a fixed string
   is reported, and so is a literal in parentheses or after another filter (`('Hi')|t`,
   `'Hi'|upper|t`); a double-quoted string that interpolates (`"Hi #{name}"|t`) is reported too,
   unless the interpolation holds a double quote. The debug rule sees a call inside `{{ ... }}` or `{% ... %}` on one line,
