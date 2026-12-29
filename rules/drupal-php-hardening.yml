@@ -221,9 +221,13 @@ rules:
         reported where it is built, whatever it is used for; an interpolated string
         ("//{$id}") is not seen. sprintf() is checked only when the host placeholder is the
         first conversion of the format: a host placed by a later or positional placeholder
-        (`'%s://%s'`, `'%2$s'`) is not reported. A value followed by `@` in the same expression or
-        format (`'ftp://' . (int) $uid . '@files.example.com'`) is the user name, not the host,
-        and is not reported; an `@` appended in a later statement is not seen, so
+        (`'%s://%s'`, `'%2$s'`) is not reported. A number or a letters-and-digits value followed by
+        `@` is the user name, not the host, and is not reported: in the next literal
+        (`'ftp://' . (int) $uid . '@files.example.com'`, with the cast or the getter written
+        there) or in the format (`'ftp://%d:secret@files.example.com'`, a numeric conversion).
+        A `%s`, a filter() value or a variable before the `@` is still reported, as it can hold
+        a `/` that ends the host, and so is a user name and password built from several values
+        (`'ftp://' . (int) $uid . ':' . $pass . '@host'`); an `@` appended in a later statement is not seen, so
         `$url = 'ftp://' . (int) $uid; $url .= '@files.example.com';` is still reported. A host
         whose `//user` and `@` are in different statements (`$url .= '@' . (int) $ip`) is not
         reported: a bare `'@' . $number` is the Unix-timestamp form of DateTime.
@@ -249,11 +253,30 @@ rules:
       # `%2$s`), so that the first value argument is the one placed in the host.
       - patterns:
           - pattern-either:
-              - pattern: '"=~/\/\/([^\/?#]*@)?$/" . $NUM'
-              - pattern: sprintf("=~/^(?:[^%]|%%)*\/\/((?:[^\/?#%]|%%)*@)?%(?!%)(1\$|(?![0-9]+\$))(?![^\/?#]*@)/", $NUM, ...)
-          # Followed by `@` before the next `/`, `?` or `#`: the value is the user name of the
-          # userinfo (`ftp://%d@files.example.com/`), and the host after it is fixed.
-          - pattern-not-inside: '"=~/\/\/([^\/?#]*@)?$/" . $USER_NUM . "=~/^[^\/?#]*@/"'
+              - pattern: '"=~/\/\/([\w.~!$&''()*+,;=:%-]*@)?$/" . $NUM'
+              - pattern: sprintf("=~/^(?:[^%]|%%)*\/\/((?:[\w.~!\$&'()*+,;=:-]|%%)*@)?%(?!%)(1\$|(?![0-9]+\$))(?![-+0 ]*[0-9]*[duxXob](?:[\w.~!\$&'()*+,;=:-]|%%)*@(?:[^%]|%%))/", $NUM, ...)
+          # A user name, not a host: the value is followed by userinfo characters (RFC 3986:
+          # unreserved, sub-delims and `:`; no space, double quote or markup) and an `@`
+          # (`ftp://%d@files.example.com/`). Only for values that cannot hold a `/`: a numeric
+          # conversion in sprintf() with no other placeholder before the `@`, and in a
+          # concatenation an integer cast, intval() or getInt() / getDigits() / getAlnum() /
+          # getAlpha() written in place. A `%s`, filter() or a variable can hold `evil.com/`,
+          # which ends the host before the `@`, so those stay reported. In sprintf(), the `@`
+          # needs a fixed host after it in the format (or in the next literal, below); a
+          # placeholder or the end of the format there keeps the format reported. The
+          # userinfo before `//...@` is limited the same way, so an e-mail address after a URL
+          # in a sentence is no host. In a concatenation the engines also bind $NUM to the rest
+          # of the expression (`$uid . '@' . $host`), which is reported when any value in it is
+          # a source.
+          # A format that ends in the user name and its `@`, followed by a literal host:
+          # `sprintf('ftp://%d@', $uid) . 'files.example.com'`. A value after it stays reported.
+          - pattern-not-inside: sprintf("=~/^(?:[^%]|%%)*\/\/((?:[\w.~!\$&'()*+,;=:-]|%%)*@)?%(?!%)(1\$)?[-+0 ]*[0-9]*[duxXob](?:[\w.~!\$&'()*+,;=:-]|%%)*@$/", ...) . "=~/^[\w.-]/"
+          - pattern-not-inside: '"=~/\/\/([\w.~!$&''()*+,;=:%-]*@)?$/" . (int) $USER_NUM . "=~/^[\w.~!$&''()*+,;=:%-]*@/"'
+          - pattern-not-inside: '"=~/\/\/([\w.~!$&''()*+,;=:%-]*@)?$/" . intval(...) . "=~/^[\w.~!$&''()*+,;=:%-]*@/"'
+          - pattern-not-inside: '"=~/\/\/([\w.~!$&''()*+,;=:%-]*@)?$/" . $USER_BAG->getInt(...) . "=~/^[\w.~!$&''()*+,;=:%-]*@/"'
+          - pattern-not-inside: '"=~/\/\/([\w.~!$&''()*+,;=:%-]*@)?$/" . $USER_BAG->getDigits(...) . "=~/^[\w.~!$&''()*+,;=:%-]*@/"'
+          - pattern-not-inside: '"=~/\/\/([\w.~!$&''()*+,;=:%-]*@)?$/" . $USER_BAG->getAlnum(...) . "=~/^[\w.~!$&''()*+,;=:%-]*@/"'
+          - pattern-not-inside: '"=~/\/\/([\w.~!$&''()*+,;=:%-]*@)?$/" . $USER_BAG->getAlpha(...) . "=~/^[\w.~!$&''()*+,;=:%-]*@/"'
           - focus-metavariable: $NUM
 
   - id: drupal-tls-verification-disabled
