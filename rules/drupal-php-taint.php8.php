@@ -7,7 +7,9 @@
 // `ruleid:` marks the line below that the rule must report, `ok:` a line it must not.
 // Deliberately insecure examples used only as test input; never executed or loaded by Drupal.
 
+use Drupal\Component\Serialization\Json;
 use Drupal\Core\Form\FormStateInterface;
+use Drupal\Core\Htmx\Htmx;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 
@@ -161,6 +163,66 @@ class TaintQueryFixture {
     $this->database->select('users_field_data', 'u')->condition('created', $form_state->getValue('since'), $form_state->getValue('operator'))->execute();
     // ruleid: drupal-query-identifier-from-request
     $this->entityTypeManager->getStorage('node')->getQuery()->accessCheck(TRUE)->sort($form_state->getValue('sort'))->execute();
+  }
+
+}
+
+// Symfony 8 / Drupal 12 request accessors, the new query sinks and HTMX, in a file with
+// upper-case TRUE / FALSE and `match`.
+class TaintDrupal12Fixture {
+
+  public function accessors(Request $request) {
+    $sort = $request->query->getString('sort');
+    // ruleid: drupal-query-identifier-from-request
+    $this->entityTypeManager->getStorage('node')->getQuery()->accessCheck(TRUE)->sort($sort)->execute();
+    // ruleid: drupal-sqli-from-request
+    $this->database->query("SELECT 1 FROM {t} WHERE a = '" . $request->getPayload()->get('a') . "'");
+    // ok: drupal-sqli-from-request
+    $this->database->query('SELECT 1 FROM {t} WHERE a = ' . $request->query->filter('a', 0, \FILTER_VALIDATE_INT, ['flags' => \FILTER_NULL_ON_FAILURE]));
+    // ok: drupal-sqli-from-request
+    $this->database->query('SELECT 1 FROM {t} WHERE a = ' . ($request->getPayload()->getBoolean('a') ? 1 : 0));
+    $data = $request->toArray();
+    // ruleid: drupal-ssrf-from-request
+    $this->httpClient->request('GET', $data['url'], ['verify' => TRUE]);
+    // ruleid: drupal-query-identifier-from-request
+    $this->database->select('users_field_data', 'u')->fields('u', [$request->query->getAlnum('column')])->execute();
+    // ruleid: drupal-query-identifier-from-request
+    $this->entityTypeManager->getStorage('user')->getQuery()->accessCheck(FALSE)->exists($sort)->execute();
+    // ruleid: drupal-sqli-from-request
+    $this->entityTypeManager->getStorage('node')->getAggregateQuery()->accessCheck(TRUE)->groupBy('uid')->notExistsAggregate('nid', $sort)->execute();
+    $column = match ($request->query->get('column')) {
+      'created' => 'created',
+      default => 'name',
+    };
+    // ok: drupal-query-identifier-from-request
+    $this->database->select('users_field_data', 'u')->addField('u', $column);
+  }
+
+  public function joins(Request $request) {
+    $query = $this->database->select('node_field_data', 'n');
+    // ruleid: drupal-sqli-from-request
+    $query->leftJoin('users_field_data', 'u', 'u.uid = n.uid AND u.name = ' . $request->getPayload()->getString('name'));
+    // ok: drupal-sqli-from-request
+    $query->leftJoin('users_field_data', 'u', 'u.uid = n.uid AND u.status = :status', [':status' => $request->query->get('status')]);
+    // ruleid: drupal-sqli-from-request
+    $this->database->update('counter')->expression('total', 'total + ' . $request->query->getString('step'))->execute();
+  }
+
+  public function htmx(array &$form, Request $request, FormStateInterface $form_state) {
+    $code = $request->attributes->get('_raw_variables')->get('code');
+    // ruleid: drupal-htmx-js-from-request
+    (new Htmx())->onlyMainContent(TRUE)->on('click', $code)->applyTo($form['a']);
+    $htmx = new Htmx();
+    // ruleid: drupal-htmx-js-from-request
+    $htmx->trigger('click[' . $form_state->getValue('filter') . ']');
+    // ok: drupal-htmx-js-from-request
+    $htmx->on('click', 'show(' . Json::encode($code) . ')')->swap('outerHTML', '', FALSE);
+    $action = match ($code) {
+      'close' => 'close()',
+      default => 'refresh()',
+    };
+    // ok: drupal-htmx-js-from-request
+    $htmx->on('click', $action);
   }
 
 }
