@@ -64,3 +64,26 @@ drupal-sast:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
     - if: $CI_PIPELINE_SOURCE == "schedule"
+
+# Weekly report with cross-file taint analysis (scan.sh --interfile, Opengrep only): request input
+# read in a controller is followed into the service method it calls in another file. Runs in
+# scheduled pipelines only and gates nothing (--fail-on none, allow_failure). Its findings differ
+# from the gate's (README, "Interfile analysis"), so it is kept as a plain artifact, not published
+# as a second SAST report. Taint findings inside .module, .install, .inc, ... files are not in
+# this report: Opengrep leaves those files out of its call graph; the job above covers them.
+drupal-sast-interfile:
+  stage: test
+  image: debian:12-slim
+  variables: !reference [drupal-sast, variables]
+  before_script: !reference [drupal-sast, before_script]
+  script:
+    - .sast/scripts/scan.sh --engine opengrep --interfile --format gitlab-sast
+        --output gl-sast-interfile-report.json --fail-on none --disable-nosem $SCAN_PATHS
+  artifacts:
+    when: always
+    paths:
+      - gl-sast-interfile-report.json
+  allow_failure: true
+  timeout: 30m
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"

@@ -87,3 +87,48 @@ jobs:
         with:
           sarif_file: drupal-sast.sarif
           category: drupal-sast
+
+  # Weekly report with cross-file taint analysis (scan.sh --interfile, Opengrep only): request
+  # input read in a controller is followed into the service method it calls in another file.
+  # Runs on the schedule only and gates nothing (--fail-on none, continue-on-error): its findings
+  # differ from the gate's (README, "Interfile analysis"), so read the artifact, do not compare
+  # counts. Taint findings inside .module, .install, .inc, ... files are not in this report:
+  # Opengrep leaves those files out of its call graph; the gate above covers them.
+  sast-interfile:
+    name: Opengrep interfile report (schedule)
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Fetch the rules
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.RULES_REPO }}
+          ref: ${{ env.RULES_REF }}
+          path: .sast
+          token: ${{ secrets.DRUPAL_SAST_RULES_TOKEN || github.token }}
+          persist-credentials: false
+
+      - name: Install Opengrep (pinned checksum)
+        run: .sast/scripts/install-opengrep.sh .bin
+
+      - name: Interfile scan (report only)
+        run: |
+          # shellcheck disable=SC2086
+          .sast/scripts/scan.sh --engine opengrep --interfile --format sarif \
+            --output drupal-sast-interfile.sarif --fail-on none --disable-nosem $SCAN_PATHS
+
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: drupal-sast-interfile-sarif
+          path: drupal-sast-interfile.sarif
+          if-no-files-found: ignore
