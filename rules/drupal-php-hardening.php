@@ -570,6 +570,193 @@ class RedirectNumericHostFixture {
     // ruleid: drupal-open-redirect-numeric-host
     return new \Drupal\Core\Routing\TrustedRedirectResponse('//' . (int) $request->query->get('ip'));
   }
+  // `@` is the end of the userinfo only after `//`; alone it is a DateTime timestamp.
+  public function atSign($request, $timestamp, $host) {
+    // ruleid: drupal-open-redirect-numeric-host
+    $a = 'https://user@' . (int) $request->query->get('ip');
+    // ruleid: drupal-open-redirect-numeric-host
+    $b = '//u@' . (int) $request->query->get('ip');
+    // ok: drupal-open-redirect-numeric-host
+    $c = new \DateTime('@' . (int) $timestamp);
+    // ok: drupal-open-redirect-numeric-host
+    $d = new \DateTimeImmutable('@' . (int) $request->query->get('since'));
+    // ok: drupal-open-redirect-numeric-host
+    $e = date_create('@' . intval($timestamp));
+    // ok: drupal-open-redirect-numeric-host
+    $f = 'mailto:info@' . (int) $timestamp;
+    // ok: drupal-open-redirect-numeric-host
+    $g = 'https://example.com/?u=a@' . (int) $timestamp;
+  }
+
+  // sprintf(): only the first conversion of the format, when it is the host, gets $NUM.
+  public function sprintfPositions($request, $host) {
+    // ruleid: drupal-open-redirect-numeric-host
+    $a = sprintf('//%s/x', $request->query->getAlnum('host'));
+    // ruleid: drupal-open-redirect-numeric-host
+    $b = sprintf('https://user@%d', (int) $request->query->get('ip'));
+    // ruleid: drupal-open-redirect-numeric-host
+    $c = sprintf('https://%1$d/%1$d', (int) $request->query->get('ip'));
+    // ok: drupal-open-redirect-numeric-host
+    $d = sprintf('%d items, see https://%s/', (int) $request->query->get('n'), $host);
+    // ok: drupal-open-redirect-numeric-host
+    $e = sprintf('https://%2$s/node/%1$d', (int) $request->query->get('id'), $host);
+    // ok: drupal-open-redirect-numeric-host
+    $f = sprintf('100%% of https://%s', (int) $request->query->get('n'));
+    // ok: drupal-open-redirect-numeric-host
+    $g = sprintf('@%d', (int) $request->query->get('ts'));
+    // ok: drupal-open-redirect-numeric-host
+    $h = sprintf('https://example.com/node/%d', (int) $request->query->get('id'));
+  }
 
 }
 
+
+class DangerousUploadExtensionsFixture {
+
+  public function validators(FieldStorageDefinitionInterface $field, $extensions) {
+    $a = [
+      // ruleid: drupal-upload-extensions-dangerous
+      'FileExtension' => ['extensions' => 'jpg png svg'],
+    ];
+    // ruleid: drupal-upload-extensions-dangerous
+    $b = ['FileExtension' => ['extensions' => "pdf HTML txt"]];
+    // ruleid: drupal-upload-extensions-dangerous
+    $validators['FileExtension'] = ['extensions' => 'php5 txt'];
+    // ruleid: drupal-upload-extensions-dangerous
+    $validators['FileExtension']['extensions'] = 'zip phar';
+    $element = [
+      '#type' => 'managed_file',
+      '#upload_validators' => [
+        // ruleid: drupal-upload-extensions-dangerous
+        'file_validate_extensions' => ['htm xhtml'],
+      ],
+    ];
+    // ruleid: drupal-upload-extensions-dangerous
+    $legacy['file_validate_extensions'] = ['gif shtml'];
+    // ruleid: drupal-upload-extensions-dangerous
+    $settings = ['file_extensions' => 'txt js', 'max_filesize' => '2 MB'];
+    // ruleid: drupal-upload-extensions-dangerous
+    $field->setSetting('file_extensions', 'svgz png');
+
+    // ok: drupal-upload-extensions-dangerous
+    $c = ['FileExtension' => ['extensions' => 'jpg jpeg png gif webp']];
+    // ok: drupal-upload-extensions-dangerous
+    $d = ['FileExtension' => ['extensions' => 'pdf doc docx odt txt csv']];
+    // A list in a variable is not checked.
+    // ok: drupal-upload-extensions-dangerous
+    $e = ['FileExtension' => ['extensions' => $extensions]];
+    // Words that contain an extension are not one.
+    // ok: drupal-upload-extensions-dangerous
+    $f = ['FileExtension' => ['extensions' => 'json svgx phpt jsonld']];
+    // ok: drupal-upload-extensions-dangerous
+    $field->setSetting('file_directory', 'svg');
+    // ok: drupal-upload-extensions-dangerous
+    $g = ['#description' => 'No svg or html, please.'];
+  }
+
+}
+
+class DangerousAllowedTagsFixture {
+
+  public function filter($text) {
+    // ruleid: drupal-xss-filter-dangerous-allowed-tags
+    $a = Xss::filter($text, ['p', 'a', 'script']);
+    // ruleid: drupal-xss-filter-dangerous-allowed-tags
+    $b = \Drupal\Component\Utility\Xss::filter($text, array_merge(Xss::getAdminTagList(), ['iframe']));
+    // ruleid: drupal-xss-filter-dangerous-allowed-tags
+    $c = Xss::filter($text, ["em", "STYLE"]);
+    $build = [
+      '#markup' => $text,
+      // ruleid: drupal-xss-filter-dangerous-allowed-tags
+      '#allowed_tags' => ['form', 'input', 'button'],
+    ];
+    // ruleid: drupal-xss-filter-dangerous-allowed-tags
+    $build['#allowed_tags'] = ['base', 'a'];
+
+    // ok: drupal-xss-filter-dangerous-allowed-tags
+    $d = Xss::filter($text, ['p', 'a', 'em', 'strong', 'video', 'source']);
+    // ok: drupal-xss-filter-dangerous-allowed-tags
+    $e = Xss::filter($text);
+    // ok: drupal-xss-filter-dangerous-allowed-tags
+    $f = Xss::filterAdmin($text);
+    // ok: drupal-xss-filter-dangerous-allowed-tags
+    $g = ['#markup' => $text, '#allowed_tags' => ['p', 'br', 'scripture']];
+    // The tag name in the text, not in the list.
+    // ok: drupal-xss-filter-dangerous-allowed-tags
+    $h = Xss::filter('script', ['p']);
+    // Tags removed from the list.
+    // ok: drupal-xss-filter-dangerous-allowed-tags
+    $i = Xss::filter($text, array_diff(Xss::getAdminTagList(), ['form', 'style']));
+  }
+
+}
+
+class AccessResultCacheFixture {
+
+  public function access(AccountInterface $account, NodeInterface $node) {
+    // ruleid: drupal-access-result-missing-user-cache-context
+    $a = AccessResult::allowedIf($account->hasPermission('edit example'));
+    // ruleid: drupal-access-result-missing-user-cache-context
+    $b = AccessResult::allowedIf($node->getOwnerId() == $account->id())->addCacheableDependency($node);
+    // A permission context does not vary by user.
+    // ruleid: drupal-access-result-missing-user-cache-context
+    $c = AccessResult::allowedIf($node->getOwnerId() === $this->currentUser->id())->cachePerPermissions();
+    // ruleid: drupal-access-result-missing-user-cache-context
+    $d = \Drupal\Core\Access\AccessResult::forbiddenIf(\Drupal::currentUser()->isAnonymous(), 'Log in first.');
+    // ruleid: drupal-access-result-missing-user-cache-context
+    $e = AccessResult::allowedIf(in_array('editor', $account->getRoles(), TRUE) && $node->isPublished());
+    // ruleid: drupal-access-result-missing-user-cache-context
+    $f = AccessResult::allowedIf($account->hasPermission("administer example"));
+
+    // ok: drupal-access-result-missing-user-cache-context
+    $g = AccessResult::allowedIfHasPermission($account, 'edit example');
+    // ok: drupal-access-result-missing-user-cache-context
+    $h = AccessResult::allowedIf($account->hasPermission('edit example'))->cachePerPermissions();
+    // ok: drupal-access-result-missing-user-cache-context
+    $i = AccessResult::allowedIf($node->getOwnerId() == $account->id())->cachePerUser()->addCacheableDependency($node);
+    // ok: drupal-access-result-missing-user-cache-context
+    $j = AccessResult::allowedIf($account->isAuthenticated())->addCacheContexts(['user.roles:authenticated']);
+    // ok: drupal-access-result-missing-user-cache-context
+    $k = AccessResult::allowedIf($account->id() == 1)->addCacheContexts(['user']);
+    // ok: drupal-access-result-missing-user-cache-context
+    $l = AccessResult::allowedIf($node->isPublished())->addCacheableDependency($node);
+    // ok: drupal-access-result-missing-user-cache-context
+    $m = AccessResult::allowedIf($account->id() == $node->getOwnerId())->setCacheMaxAge(0);
+    // ok: drupal-access-result-missing-user-cache-context
+    $n = AccessResult::allowedIf($account->id() == $node->getOwnerId())->addCacheableDependency($account);
+    // The target user entity, not the current user.
+    // ok: drupal-access-result-missing-user-cache-context
+    $o = AccessResult::allowedIf($user->id() != 1);
+  }
+
+  public function viaVariable(AccountInterface $account, NodeInterface $node) {
+    // ok: drupal-access-result-missing-user-cache-context
+    $result = AccessResult::allowedIf($node->getOwnerId() == $account->id());
+    $result->addCacheableDependency($node);
+    return $result->cachePerUser();
+  }
+
+  public function viaVariablePermissions(AccountInterface $account) {
+    // ok: drupal-access-result-missing-user-cache-context
+    $result = AccessResult::allowedIf($account->hasPermission('view example'));
+    $result->cachePerPermissions();
+    return $result;
+  }
+
+  public function unrelatedVariable(AccountInterface $account, NodeInterface $node) {
+    $meta = new CacheableMetadata();
+    // ruleid: drupal-access-result-missing-user-cache-context
+    $result = AccessResult::allowedIf($node->getOwnerId() == $account->id());
+    $meta->addCacheContexts(['user']);
+    $meta->cachePerUser();
+    return $result;
+  }
+
+  public function viaVariableWrongContext(AccountInterface $account, NodeInterface $node) {
+    // ruleid: drupal-access-result-missing-user-cache-context
+    $result = AccessResult::allowedIf($node->getOwnerId() == $account->id());
+    $result->cachePerPermissions();
+    return $result;
+  }
+
+}

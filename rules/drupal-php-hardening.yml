@@ -14,10 +14,14 @@ rules:
     languages: [php]
     severity: WARNING
     message: >-
-      `accessCheck(FALSE)` makes this entity query ignore entity access: unpublished
-      content and content the current user may not view is returned. Use
-      `accessCheck(TRUE)` for anything shown to a user, and keep FALSE for system tasks
-      (migrations, cron, batch) with a comment saying so.
+      `accessCheck(FALSE)` makes this entity query skip the entity type's query access
+      check: the query is not tagged `<entity_type>_access`, so the `hook_query_TAG_alter()`
+      implementations for that tag do not run on it. For nodes that is the node grants
+      system, through which node access modules (private content, groups, domains) hide
+      nodes from users. Use `accessCheck(TRUE)` for
+      anything shown to a user, and keep FALSE for system tasks (migrations, cron, batch) with
+      a comment saying so. `accessCheck(TRUE)` alone does not hide unpublished content: filter
+      it with `->condition('status', 1)` where only published entities may be listed.
     metadata:
       category: security
       asvs: ["V8.2.2"]
@@ -26,8 +30,14 @@ rules:
       confidence: MEDIUM
       triage: >-
         True positive when the result reaches a response, a render array or an API for a
-        user who is not a trusted administrator. False positive in a migration, a cron or
-        queue worker, a drush command, or a test.
+        user who is not a trusted administrator and the entity type has a query access alter
+        (in Drupal core 10.6 to 12.0 only nodes have one; contrib modules add them for other
+        types). False positive in a migration, a cron or queue worker, a drush command, or a test. Changing
+        it to TRUE is not a status filter: core's node query alter returns without changing the
+        query when no module implements hook_node_grants(), when the user has `bypass node
+        access`, or when a global view grant exists, so unpublished nodes are still returned;
+        other core entity types have no query alter at all. A query that lists entities to
+        visitors needs its own `condition('status', 1)` either way.
       references:
         - https://www.drupal.org/node/3201242
     # FALSE is matched by regex: a literal FALSE in a PHP pattern does not parse.
@@ -132,18 +142,63 @@ rules:
                   metavariable: $TEXT
                   regex: '(?s)^"[^"]*\$[A-Za-z_{]'
 
+  - id: drupal-xss-filter-dangerous-allowed-tags
+    languages: [php]
+    severity: WARNING
+    message: >-
+      The list of allowed tags for Xss::filter() (or a render array's `#allowed_tags`, which
+      Drupal passes to it) includes a tag that the filter cannot make safe. Xss::filter() keeps
+      an allowed tag and everything between its start and end tag; it only removes `on*`,
+      `style` and `srcdoc` attributes and protocols other than http and https from attribute
+      values. So the text of an allowed `<script>` runs, `<style>` and `<link>` apply any
+      CSS, `<iframe>`, `<object>` and `<embed>` load any http(s) page into the site, `<form>`
+      sends what users type anywhere, `<base>` moves every relative URL of the page (scripts
+      included) to another host, and `<meta http-equiv="refresh">` redirects the visitor.
+      Remove the tag from the list, or render such content through a text format that an
+      administrator controls.
+    metadata:
+      category: security
+      asvs: ["V1.3.1"]
+      cwe: ["CWE-79: Improper Neutralization of Input During Web Page Generation"]
+      owasp: ["A03:2021 - Injection"]
+      confidence: MEDIUM
+      triage: >-
+        True positive when the filtered markup can contain text from a user, an editor without
+        a full HTML text format, a request or a remote service. False positive when the string
+        is fixed markup from the module's own code (it then needs no filter). The tag names are
+        found anywhere in the second argument, also inside `array_merge(Xss::getAdminTagList(),
+        [...])`; a list held in a variable is not checked, and nothing inside `array_diff()`
+        is (tags removed from a list). Xss::filterAdmin() takes no list and never allows these
+        tags.
+      references:
+        - https://api.drupal.org/api/drupal/core%21lib%21Drupal%21Component%21Utility%21Xss.php/function/Xss%3A%3Afilter/10
+        - https://www.drupal.org/docs/drupal-apis/render-api/render-arrays
+    patterns:
+      - pattern-either:
+          - pattern: Xss::filter($TEXT, $TAGS)
+          - pattern: \Drupal\Component\Utility\Xss::filter($TEXT, $TAGS)
+          - pattern: "[..., '#allowed_tags' => $TAGS, ...]"
+          - pattern: $ELEMENT['#allowed_tags'] = $TAGS
+      - metavariable-pattern:
+          metavariable: $TAGS
+          patterns:
+            - pattern: '"=~/^(?i)(script|style|link|iframe|object|embed|form|base|meta)$/"'
+            # Tags removed from a list (`array_diff($tags, ['script'])`) are not allowed ones.
+            - pattern-not-inside: array_diff(...)
+      - focus-metavariable: $TAGS
+
   - id: drupal-open-redirect-numeric-host
     languages: [php]
     # Taint mode, but the sources are not request input: they are the values the open-redirect
     # rule treats as clean (an integer cast, a typed getter), followed to the one position where
-    # they are not, right after `//`, `://` or `@` in a URL.
+    # they are not, right after `//`, `://` or `//user@` in a URL.
     mode: taint
     options:
       taint_assume_safe_indexes: true
     severity: ERROR
     message: >-
-      A number, or a string of letters and digits, is placed right after `//`, `://` or `@` in
-      a URL. That position is the host: the decimal form of an IPv4 address (`//3232235777` is
+      A number, or a string of letters and digits, is placed right after `//` or `://` in a
+      URL, or after the user name of `//user@`. That position is the host: the decimal form of an IPv4 address (`//3232235777` is
       192.168.1.1) or a single-label name (`//localhost`) lets the caller choose it, although the
       value passed an integer cast or a typed getter. As the target of a TrustedRedirectResponse
       it is an open redirect, as the URL of a server-side request it reaches internal hosts.
@@ -164,7 +219,9 @@ rules:
         number cannot name a host; this rule covers the one position where it can. A value in a
         number is followed through variables in the same function (taint), and the URL is
         reported where it is built, whatever it is used for; an interpolated string
-        ("//{$id}") is not seen.
+        ("//{$id}") is not seen. sprintf() is checked only when the host placeholder is the
+        first conversion of the format: a host placed by a later or positional placeholder
+        (`'%s://%s'`, `'%2$s'`) is not reported.
       references:
         - https://www.drupal.org/node/2023537
     pattern-sources:
@@ -179,10 +236,16 @@ rules:
       # Anywhere, not only in the function that builds the redirect: a URL can be built in a
       # helper, a closure or a property and redirected to elsewhere, and a host chosen by input
       # is just as wrong in a request URL (SSRF).
+      #
+      # `@` names a host only as the end of the userinfo after `//` (`https://user@`); a bare
+      # `'@' . $timestamp` is the Unix-timestamp form of DateTime and date_create(), and is
+      # not a URL. sprintf() is reported only when the host placeholder is the first
+      # conversion of the format (no `%` before it, and not a positional `%2$s`), so that the
+      # first value argument is the one placed in the host.
       - patterns:
           - pattern-either:
-              - pattern: '"=~/(\/\/|:\/\/|@)$/" . $NUM'
-              - pattern: sprintf("=~/(\/\/|:\/\/|@)%/", $NUM, ...)
+              - pattern: '"=~/\/\/([^\/?#]*@)?$/" . $NUM'
+              - pattern: sprintf("=~/^[^%]*\/\/([^\/?#%]*@)?%(1\$|(?![0-9]+\$))/", $NUM, ...)
           - focus-metavariable: $NUM
 
   - id: drupal-tls-verification-disabled
@@ -447,6 +510,53 @@ rules:
                   - pattern-inside: $VALIDATORS['file_validate_extensions'] = [];
               - pattern: "'file_validate_extensions'"
 
+  - id: drupal-upload-extensions-dangerous
+    languages: [php]
+    severity: WARNING
+    message: >-
+      This upload extension list allows a file type that is dangerous when served from the
+      site: `svg`, `html`, `htm`, `xhtml`, `xht` and `shtml` are active content that browsers
+      run as a page of the site's own origin (stored XSS), and `php` and its variants, `phar`,
+      `pl`, `py`, `cgi`, `asp`, `jsp` and `htaccess` can run on the server under some web
+      server configurations. Drop the extension; for SVG or HTML that users must upload,
+      serve it as a download (`Content-Disposition: attachment`) or from another domain, or
+      sanitize it on upload.
+    metadata:
+      category: security
+      asvs: ["V5.2.2"]
+      cwe: ["CWE-434: Unrestricted Upload of File with Dangerous Type"]
+      owasp: ["A04:2021 - Insecure Design"]
+      confidence: MEDIUM
+      triage: >-
+        True positive for `svg`, `html` and the other markup types when users who are not
+        trusted administrators can upload and the file is served from the site's domain
+        (`public://` or a route that returns it inline): Drupal stores these files as
+        uploaded. For `php`, `phar`, `phtml`, `pl`, `py`, `cgi`, `asp`, `js` and `htaccess`
+        (core's FileSystemInterface::INSECURE_EXTENSIONS) Drupal renames the file to `.txt`
+        when `txt` is also allowed and otherwise rejects it, unless `allow_insecure_uploads`
+        is on in system.file; listing them is then pointless but not exploitable, so check that
+        setting. Other variants (`php5`, `pht`, `shtml`, `aspx`, `jsp`) are not renamed: they
+        matter where the web server runs them, and the `.htaccess` Drupal writes into the
+        public files directory switches PHP off only on Apache. False positive when only a
+        trusted administrator can upload. Checked: the `extensions` of a `FileExtension`
+        validator, the deprecated `file_validate_extensions` string and a `file_extensions`
+        field setting written in PHP; a list in a variable or in configuration YAML is not.
+      references:
+        - https://www.drupal.org/node/3363700
+        - https://owasp.org/www-community/vulnerabilities/Unrestricted_File_Upload
+    patterns:
+      - pattern-either:
+          - pattern-inside: "[..., 'FileExtension' => [..., 'extensions' => $LIST, ...], ...]"
+          - pattern-inside: $VALIDATORS['FileExtension'] = [..., 'extensions' => $LIST, ...];
+          - pattern-inside: $VALIDATORS['FileExtension']['extensions'] = $LIST;
+          - pattern-inside: "[..., 'file_validate_extensions' => [$LIST, ...], ...]"
+          - pattern-inside: $VALIDATORS['file_validate_extensions'] = [$LIST, ...];
+          - pattern-inside: "[..., 'file_extensions' => $LIST, ...]"
+          - pattern-inside: $FIELD->setSetting('file_extensions', $LIST)
+      - pattern: $LIST
+      # A space-separated list (any case) that holds one of the extensions as a word of its own.
+      - pattern: '"=~/(?i)(^|[\s,])(svgz?|html?|xhtml?|xht|shtml|php[0-9]?|pht|phtml|phar|pl|py|cgi|aspx?|jsp|js|htaccess)([\s,]|$)/"'
+
   - id: drupal-access-check-always-allowed
     languages: [php]
     severity: INFO
@@ -496,6 +606,108 @@ rules:
           regex: >-
             ^\\?(?:Drupal\\Core\\Access\\)?AccessResult::allowed\(\s*\)(?:\s*->\s*(?:addCacheContexts|addCacheTags|addCacheableDependency|cachePerPermissions|cachePerUser|setCacheMaxAge|mergeCacheMaxAge|setReason)\((?:[^()]|\([^()]*\))*\))*$
       - focus-metavariable: $RESULT
+
+  - id: drupal-access-result-missing-user-cache-context
+    languages: [php]
+    severity: WARNING
+    message: >-
+      This access result depends on the current user (a permission, a role, the user ID or
+      whether the user is logged in), but the cache context for it is not added on the same
+      chain. Drupal caches access results with what they are part of (a block, a link, a
+      rendered entity, a page in the dynamic page cache): without the context, the result
+      computed for one user is reused for others, who then see what only the first may see
+      or lose access they have. Use `AccessResult::allowedIfHasPermission()` /
+      `allowedIfHasPermissions()`, which add the `user.permissions` context, or add
+      `->cachePerPermissions()`, `->cachePerUser()` or `->addCacheContexts(['user.roles'])`
+      for what the condition reads.
+    metadata:
+      category: security
+      asvs: ["V8.2.1"]
+      cwe: ["CWE-524: Use of Cache Containing Sensitive Information"]
+      owasp: ["A01:2021 - Broken Access Control"]
+      confidence: LOW
+      triage: >-
+        True positive when the condition compares the user ID (`$account->id()`, ownership)
+        or reads roles or the login state and the result can be cached: in an access handler,
+        an entity, block or field access hook, or a route access check whose result reaches a
+        rendered link or block. A permission check alone (`hasPermission()`) is often hidden by
+        the renderer's required cache context `user.permissions`, but not where the result is
+        cached outside the render cache; prefer `allowedIfHasPermission()` anyway. False
+        positive when the result is used once and never cached (a check inside a submit
+        handler) or the context is added elsewhere. A condition on the user ID is not satisfied
+        by `cachePerPermissions()`; any other cache context call, `setCacheMaxAge()` or an
+        `addCacheableDependency()` of the account (`$account`, `$this->currentUser`, ...) on the
+        same chain hides the finding, and so does such a call later in the function on the variable the result was assigned to.
+      references:
+        - https://www.drupal.org/docs/drupal-apis/cache-api/cache-contexts
+        - https://www.drupal.org/docs/drupal-apis/access-api/access-results
+    patterns:
+      - pattern-either:
+          # The user ID: only a per-user context (or no caching) fits.
+          - patterns:
+              - pattern-either:
+                  - pattern: AccessResult::allowedIf($COND)
+                  - pattern: AccessResult::forbiddenIf($COND, ...)
+                  - pattern: \Drupal\Core\Access\AccessResult::allowedIf($COND)
+                  - pattern: \Drupal\Core\Access\AccessResult::forbiddenIf($COND, ...)
+              - metavariable-regex:
+                  metavariable: $COND
+                  regex: >-
+                    (?s).*(\$account|\$current_?[uU]ser|\$this->(account|currentUser|current_user)|\\?Drupal::currentUser\(\)|\$this->currentUser\(\))\s*->\s*id\s*\(.*
+          # A permission, a role or the login state: any cache context call is accepted.
+          - patterns:
+              - pattern-either:
+                  - pattern: AccessResult::allowedIf($COND)
+                  - pattern: AccessResult::forbiddenIf($COND, ...)
+                  - pattern: \Drupal\Core\Access\AccessResult::allowedIf($COND)
+                  - pattern: \Drupal\Core\Access\AccessResult::forbiddenIf($COND, ...)
+              - metavariable-regex:
+                  metavariable: $COND
+                  regex: >-
+                    (?s).*(\$account|\$current_?[uU]ser|\$this->(account|currentUser|current_user)|\\?Drupal::currentUser\(\)|\$this->currentUser\(\))\s*->\s*(hasPermission|hasRole|getRoles|isAuthenticated|isAnonymous)\s*\(.*
+              - pattern-not-inside: $R->cachePerPermissions()
+              - pattern-not-inside: $R->addCacheContexts(...)
+              - pattern-not-inside: |
+                  $V = <... $AR::$FN($COND, ...) ...>;
+                  ...
+                  $V->cachePerPermissions();
+              - pattern-not-inside: |
+                  $V = <... $AR::$FN($COND, ...) ...>;
+                  ...
+                  return $V->cachePerPermissions();
+              - pattern-not-inside: |
+                  $V = <... $AR::$FN($COND, ...) ...>;
+                  ...
+                  $V->addCacheContexts(...);
+      # Exempt in both cases: a per-user context, no caching, or the account as a dependency
+      # (an account that is not a cacheable object makes the result uncacheable), on the chain
+      # or on the variable that holds the result.
+      - pattern-not-inside: $R->cachePerUser()
+      - pattern-not-inside: $R->addCacheContexts([..., 'user', ...])
+      - pattern-not-inside: $R->setCacheMaxAge(...)
+      - pattern-not-inside: $R->mergeCacheMaxAge(...)
+      - pattern-not-inside: $R->addCacheableDependency($account)
+      - pattern-not-inside: $R->addCacheableDependency($current_user)
+      - pattern-not-inside: $R->addCacheableDependency($currentUser)
+      - pattern-not-inside: $R->addCacheableDependency($this->account)
+      - pattern-not-inside: $R->addCacheableDependency($this->currentUser)
+      - pattern-not-inside: $R->addCacheableDependency(\Drupal::currentUser())
+      - pattern-not-inside: |
+          $V = <... $AR::$FN($COND, ...) ...>;
+          ...
+          $V->cachePerUser();
+      - pattern-not-inside: |
+          $V = <... $AR::$FN($COND, ...) ...>;
+          ...
+          return $V->cachePerUser();
+      - pattern-not-inside: |
+          $V = <... $AR::$FN($COND, ...) ...>;
+          ...
+          $V->addCacheContexts([..., 'user', ...]);
+      - pattern-not-inside: |
+          $V = <... $AR::$FN($COND, ...) ...>;
+          ...
+          $V->setCacheMaxAge(...);
 
   - id: drupal-weak-random-for-secret
     languages: [php]
