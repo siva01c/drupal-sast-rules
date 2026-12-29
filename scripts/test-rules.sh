@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Run the rule tests: the `ruleid:` / `ok:` fixtures over rules/ (PHP, JavaScript and routing)
-# and the Twig fixture check, on one engine. CI runs this for both engines.
+# Run the rule tests: the `ruleid:` / `ok:` fixtures over rules/ (PHP, JavaScript and routing),
+# the Twig fixture check and the check that the taint rules' repeated source and sanitizer lists
+# agree (scripts/check-taint-sources.py), on one engine. CI runs this for both engines.
 #
 #   scripts/test-rules.sh [--engine semgrep|opengrep]       default: semgrep
 #
@@ -35,6 +36,7 @@ case "$ENGINE" in
     else
       run() { docker run --rm -v "$PWD:/src" -w /src "$IMAGE" "$@"; }
     fi
+    run python3 scripts/check-taint-sources.py
     run semgrep --test --metrics=off rules/
     run sh -c "$TWIG_CHECK" sh semgrep scan --metrics=off
     ;;
@@ -42,6 +44,7 @@ case "$ENGINE" in
     # The same lookup as scripts/scan.sh.
     BIN="${OPENGREP_BIN:-$(command -v opengrep || true)}"; [ -x "${BIN:-}" ] || BIN=.bin/opengrep
     [ -x "$BIN" ] || { echo "opengrep binary not found (scripts/install-opengrep.sh .bin)" >&2; exit 2; }
+    python3 scripts/check-taint-sources.py
     "$BIN" test rules/
     sh -c "$TWIG_CHECK" sh "$BIN" scan
     ;;

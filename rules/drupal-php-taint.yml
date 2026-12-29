@@ -2,7 +2,9 @@
 # superglobals, submitted form values) that reaches a dangerous call without being validated
 # or cast. The sources are the same in every rule (the column-choice, SSRF and HTMX rules add
 # getAlpha() / getAlnum(), see there); they are repeated because YAML anchors do not survive a
-# merge of rule files.
+# merge of rule files. scripts/check-taint-sources.py (run by scripts/test-rules.sh) fails when
+# the copies of the sources or of the shared sanitizers differ; change every rule, or list an
+# intended difference there.
 #
 # Sources are what the request object, the superglobals and the form state hand out: the
 # InputBag getters of Symfony 6/7/8 (get(), all(), getString(), filter()), getPayload() and
@@ -1379,6 +1381,12 @@ rules:
         contains "htmx") or by a variable assigned from one of them in the same function.
         The array form of on() is not in Drupal 11.5; the `js:` prefix of hx-confirm comes with
         htmx 4 (Drupal 12), so a confirm() finding on Drupal 11 (htmx 2) is a false positive.
+        A confirm() message written in the call that starts with fixed text
+        (`'Delete ' . $title`) is not reported unless that text can
+        still begin `js:` or `javascript:` (it starts with a lower-case `j`, a `\`, `$` or
+        `{`) or the APPEND modifier is set (or passed in a variable). The request methods
+        (get(), post(), ...) are not sinks: a Drupal Url never renders as a `js:` URL (see the
+        comment above the sinks), except through a `base_url` option taken from input.
         For a form value, check the element and how it is read: getValue() and getValues()
         of a `select`, `radios` or `checkboxes` element are limited to its #options by the
         Form API (not when the element sets #validated), a text value is not, and
@@ -1516,6 +1524,37 @@ rules:
       # the literal stays one inside quotes the code adds. HTML escaping is no sanitizer here.
       - pattern: Json::encode(...)
       - pattern: \Drupal\Component\Serialization\Json::encode(...)
+      # A confirm() message that starts with fixed text: htmx 4 runs the message only when it
+      # starts with `js:` or `javascript:` (`startsWith()`, case-sensitive, on the attribute value
+      # as it is, without trimming), so `'Delete ' . $title . '?'` or "Delete {$title}?" is
+      # shown as text. The fixed text must start with a character other than `j` (or `j`
+      # followed by one other than `s` / `a`, `js` by one other than `:`, `ja` by one other than
+      # `v`); `'jobs: ' . $x` is still reported, and so is a leading `\`, `$` or `{` (an escape
+      # or interpolation that can hide a `j`). Not with the APPEND modifier: htmx then appends the
+      # message to the parent's hx-confirm after a comma, and that value may be a script. Only
+      # the first argument of confirm() is cleaned, and only text written in the call: a
+      # message built in a variable first is still reported. on() and trigger() keep every
+      # finding.
+      # Whole-call patterns, not a metavariable-pattern on the message: that would also accept
+      # fixed text further inside (`$x . ('Delete ' . $y)`, `$x ?: 'Delete ' . $y`).
+      - patterns:
+          - pattern: $CONFIRM->confirm($MESSAGE, ...)
+          - pattern-either:
+              - pattern: '$CONFIRM->confirm("=~/^(?:[^j\\$\{]|j[^sa\\$\{]|js[^:\\$\{]|ja[^v\\$\{])/" . $REST)'
+              - pattern: '$CONFIRM->confirm("=~/^(?:[^j\\$\{]|j[^sa\\$\{]|js[^:\\$\{]|ja[^v\\$\{])/" . $REST, $MODIFIERS::NO_MODIFIER)'
+              - pattern: '$CONFIRM->confirm("=~/^(?:[^j\\$\{]|j[^sa\\$\{]|js[^:\\$\{]|ja[^v\\$\{])/" . $REST, $MODIFIERS::INHERITED)'
+              - patterns:
+                  - pattern-either:
+                      - pattern: $CONFIRM->confirm("$FIXED{$INPUT}...")
+                      - pattern: $CONFIRM->confirm("$FIXED{$INPUT}...", $MODIFIERS::NO_MODIFIER)
+                      - pattern: $CONFIRM->confirm("$FIXED{$INPUT}...", $MODIFIERS::INHERITED)
+                      - pattern: $CONFIRM->confirm("$FIXED$INPUT...")
+                      - pattern: $CONFIRM->confirm("$FIXED$INPUT...", $MODIFIERS::NO_MODIFIER)
+                      - pattern: $CONFIRM->confirm("$FIXED$INPUT...", $MODIFIERS::INHERITED)
+                  - metavariable-regex:
+                      metavariable: $FIXED
+                      regex: '^(?:[^j\\$\{]|j[^sa\\$\{]|js[^:\\$\{]|ja[^v\\$\{])'
+          - focus-metavariable: $MESSAGE
     # The same calls twice: on a receiver recognised by its text, and on a variable assigned
     # from an Htmx object. on(), trigger(), confirm() and status() are common method names
     # (event emitters, dialogs, responses), so an unknown receiver is not reported.
@@ -1523,11 +1562,23 @@ rules:
     #     attribute name (Html::escape() keeps spaces and `=`), and in the array form
     #     (`[$event => $action]`) the keys and values are both written into the script.
     #   trigger(): the event filter in square brackets (`click[...]`) is evaluated as JavaScript.
-    #   confirm(): htmx 4 runs a message that starts with `js:` or `javascript:`.
+    #   confirm(): htmx 4 runs a message that starts with `js:` or `javascript:` (see the
+    #     sanitizer above for fixed text in front). htmx 2 (Drupal 11) only shows it.
     #   status(): the status code is part of the attribute name (`hx-status:<code>`).
     # Not sinks: vals(), headers() and config() are JSON-encoded objects (never `js:`); the
-    # selectors of target(), select(), swap(), include() and others are CSS selectors; the
-    # request methods take a Url object.
+    # selectors of target(), select(), swap(), include() and others are CSS selectors.
+    # The request methods (get(), post(), put(), patch(), delete(), query(), action()) take a
+    # Url object: htmx 4 runs a request URL that starts with `js:` or `javascript:`, but a
+    # Drupal Url does not render as one. Url::fromUri() keeps an unknown scheme as an external
+    # URL, and UnroutedUrlAssembler::assemble() then throws an InvalidArgumentException,
+    # because UrlHelper::isExternal() is FALSE for a URI that stripDangerousProtocols() changes
+    # (`js` and `javascript` are not in the allowed protocols, `filter_protocols`). Every other
+    # Url renders as a path from the base path ('/...'), a query or fragment ('?', '#') or a
+    # URL with an allowed protocol (http, https, mailto, ...); Url::fromUserInput() needs a
+    # leading '/', '?' or '#'. One exception: the `base_url` option of a routed Url is written
+    # in front of the path as it is, so input passed as that option is not seen here.
+    # pushUrl() and replaceUrl() go to history.pushState() / replaceState(), which run no
+    # script.
     pattern-sinks:
       - patterns:
           - pattern-either:
