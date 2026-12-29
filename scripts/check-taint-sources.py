@@ -51,9 +51,17 @@ EXTRA_SOURCES = {item: ALPHA_ALNUM_RULES for item in ALPHA_ALNUM_SOURCES}
 
 # Shared sanitizer items -> the rules that leave them out on purpose.
 MISSING_SANITIZERS = {item: ALPHA_ALNUM_RULES for item in ALPHA_ALNUM_SANITIZERS}
+# The open-redirect rule cleans an integer cast only after fixed text that ends the host part
+# ('/node/' . (int) $id): a bare cast, or one right after '//' or 'https://', can be the decimal
+# form of an IPv4 address and so name another host.
+for _item in ("pattern: (int) $X", "pattern: intval(...)"):
+    MISSING_SANITIZERS[_item] = {"drupal-open-redirect-from-request"}
 
 RULE = re.compile(r"^  - id:\s*(\S+)\s*$")
-LIST = re.compile(r"^    (pattern-sources|pattern-sanitizers):\s*$")
+# A trailing comment after the key is allowed; any other spelling of these keys is an error
+# (see LOOSE_LIST), so that a rule cannot drop out of the comparison unnoticed.
+LIST = re.compile(r"^    (pattern-sources|pattern-sanitizers):\s*(?:#.*)?$")
+LOOSE_LIST = re.compile(r"^\s*(pattern-sources|pattern-sanitizers)\s*:")
 
 
 def indent(line):
@@ -78,6 +86,8 @@ def parse(text):
             rules[rule] = {}
         match = LIST.match(line)
         if not match:
+            if LOOSE_LIST.match(line) and not line.lstrip().startswith("#"):
+                raise SystemExit(f"line {n + 1}: unexpected spelling of a list key: {line.strip()}")
             n += 1
             continue
         if rule is None:
@@ -143,7 +153,9 @@ def check(rules):
 
     # Sanitizers: what most rules list is shared.
     counts = Counter(i for lists in rules.values() for i in set(lists.get("pattern-sanitizers", [])))
-    shared = {item for item, count in counts.items() if count * 2 > len(rules)}
+    # Half or more: on a tie (an item changed in half of the rules) both forms count as shared,
+    # so every rule must list both and the check fails instead of passing on neither.
+    shared = {item for item, count in counts.items() if count * 2 >= len(rules)}
     for item in MISSING_SANITIZERS:
         if item not in shared:
             errors.append(f"MISSING_SANITIZERS lists {item}, which is not a shared sanitizer (any more)")

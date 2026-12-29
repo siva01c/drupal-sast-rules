@@ -313,7 +313,7 @@ Things that cost time here:
   template is not covered. A `confirm()` message written in the call that starts with fixed
   text (`'Delete ' . $title`, `"Delete {$title}?"`) is not reported, as htmx 4 runs only a message
   that starts with `js:` or `javascript:` (case-sensitive, not trimmed); fixed text that
-  starts with a lower-case `j` is still reported, and so is any message set with the `APPEND`
+  could still grow into `js:` / `javascript:` (`'j'`, `'js'`, `'jav...'` before the input) is still reported, and so is any message set with the `APPEND`
   modifier. The request methods (`get()`, `post()`, ..., `action()`) are not sinks: htmx 4
   runs a request URL that starts with `js:`, but a Drupal `Url` does not render as one
   (`Url::fromUri('js:...')` makes `toString()` throw, see the rule's comments). Input passed

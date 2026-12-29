@@ -800,4 +800,21 @@ class RedirectCastFixture {
     return new TrustedRedirectResponse('/node/' . (int) $request->query->get('id'));
   }
 
+  public function goFull($request) {
+    // ok: drupal-open-redirect-from-request
+    return new TrustedRedirectResponse('https://example.com/node/' . intval($request->query->get('id')) . '/edit');
+  }
+
+  // The decimal form of an IPv4 address is a host: a number right after where a host starts.
+  public function goHost($request) {
+    // ruleid: drupal-open-redirect-from-request
+    $a = new TrustedRedirectResponse('//' . (int) $request->query->get('ip'));
+    // ruleid: drupal-open-redirect-from-request
+    $b = new TrustedRedirectResponse('https://' . intval($request->query->get('ip')));
+    // ruleid: drupal-open-redirect-from-request
+    $c = new TrustedRedirectResponse('https://user@' . (int) $request->query->get('ip'));
+    // ruleid: drupal-open-redirect-from-request
+    return new TrustedRedirectResponse((int) $request->query->get('ip') . '/x');
+  }
+
 }

@@ -147,9 +147,15 @@ rules:
               metavariable: $FORM_STATE
               regex: '(?s)^.*((\$|_|->|[Ss]ub)[Ff]orm_?[Ss]tate|[a-z0-9]FormState)(\(\))?(\s*->\s*cleanValues\(\))?$'
     pattern-sanitizers:
-      # A number cannot name another host.
-      - pattern: (int) $X
-      - pattern: intval(...)
+      # A number after fixed text that already ends the host part cannot name another host:
+      # '/node/' . (int) $id (a path starting with one slash) or 'https://example.com/' . (int).
+      # Not a bare cast, and not after '//', 'https://' or 'user@': the decimal form of an IPv4
+      # address (`//3232235777`) is a host. A backslash after the first slash counts as a slash
+      # in browsers, so it does not end the host either.
+      - pattern: '"=~/^\/[^\/\\\\]/" . (int) $X'
+      - pattern: '"=~/^\/[^\/\\\\]/" . intval(...)'
+      - pattern: '"=~/^[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\/\\\\@?#]+[\/?#]/" . (int) $X'
+      - pattern: '"=~/^[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\/\\\\@?#]+[\/?#]/" . intval(...)'
       # An entity loaded by an id from the input: its fields come from the database, not from
       # the request (a field a user filled in earlier is stored input, which the pattern rules
       # such as #markup with a variable still see).
@@ -1386,8 +1392,8 @@ rules:
         htmx 4 (Drupal 12), so a confirm() finding on Drupal 11 (htmx 2) is a false positive.
         A confirm() message written in the call that starts with fixed text
         (`'Delete ' . $title`) is not reported unless that text can
-        still begin `js:` or `javascript:` (it starts with a lower-case `j`, a `\`, `$` or
-        `{`) or the APPEND modifier is set (or passed in a variable). The request methods
+        still begin `js:` or `javascript:` (`j`, `js`, `js:` or `jav...` before the input, or a
+        leading `\`, `$` or `{`) or the APPEND modifier is set (or passed in a variable). The request methods
         (get(), post(), ...) are not sinks: a Drupal Url never renders as a `js:` URL (see the
         comment above the sinks), except through a `base_url` option taken from input.
         For a form value, check the element and how it is read: getValue() and getValues()
@@ -1532,7 +1538,8 @@ rules:
       # as it is, without trimming), so `'Delete ' . $title . '?'` or "Delete {$title}?" is
       # shown as text. The fixed text must start with a character other than `j` (or `j`
       # followed by one other than `s` / `a`, `js` by one other than `:`, `ja` by one other than
-      # `v`); `'jobs: ' . $x` is still reported, and so is a leading `\`, `$` or `{` (an escape
+      # `v`), so `'jobs: ' . $x` is clean, while `'j'`, `'js'`, `'js:'` and `'jav...'` before
+      # input are still reported, and so is a leading `\`, `$` or `{` (an escape
       # or interpolation that can hide a `j`). Not with the APPEND modifier: htmx then appends the
       # message to the parent's hx-confirm after a comma, and that value may be a script. Only
       # the first argument of confirm() is cleaned, and only text written in the call: a
