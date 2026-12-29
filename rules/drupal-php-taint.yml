@@ -1,9 +1,13 @@
-# Taint rules for Drupal 10/11 custom PHP: request input (query, body, cookies, headers,
+# Taint rules for Drupal 10/11/12 custom PHP: request input (query, body, cookies, headers,
 # superglobals, submitted form values) that reaches a dangerous call without being validated
-# or cast. The sources are the same in every rule; they are repeated because YAML anchors do
-# not survive a merge of rule files.
+# or cast. The sources are the same in every rule (the column-choice, SSRF and HTMX rules add
+# getAlpha() / getAlnum(), see there); they are repeated because YAML anchors do not survive a
+# merge of rule files.
 #
-# Sources are what the request object, the superglobals and the form state hand out. Form
+# Sources are what the request object, the superglobals and the form state hand out: the
+# InputBag getters of Symfony 6/7/8 (get(), all(), getString(), filter()), getPayload() and
+# toArray() (Request::get() is gone in Symfony 8, Drupal 12), the raw route parameters
+# (`_raw_variables`) and the HTMX request headers of HtmxRequestInfoTrait. Form
 # values: getValue() and getValues() return the values after element validation, so a
 # `select`, `radios` or `checkboxes` value is one of its #options (unless the element sets
 # #validated), while a `textfield` or `textarea` value is whatever the user typed;
@@ -15,7 +19,8 @@
 #
 # Taint tracking follows assignments and function arguments inside one function. It does not
 # follow data across methods or files: input read in a controller and passed to a service is
-# not followed into the service. Every rule here carries `options.taint_interfile: true`, which
+# not followed into the service. Every rule here but drupal-query-identifier-from-request (an
+# audit rule) carries `options.taint_interfile: true`, which
 # takes effect only when Opengrep runs with `--enable-interfile` (`scripts/scan.sh --interfile`,
 # a report-only run): then a flow into a service method in another file is followed. Without
 # the flag Opengrep runs the rule per file as before (and prints one warning that lists such
@@ -68,12 +73,58 @@ rules:
       - pattern: $REQUEST->getContent()
       - pattern: $REQUEST->query->all(...)
       - pattern: $REQUEST->request->all(...)
-      # $request->get('x'): only when the receiver is a request, not config, a cache or an entity.
+      # InputBag getters that hand out the raw string: getString(), and filter() unless the
+      # filter validates a number or a boolean (the default FILTER_DEFAULT changes nothing).
+      # getInt(), getDigits(), getBoolean() and getEnum() return a number, digits, a boolean or
+      # an enum case, and getAlpha() / getAlnum() only letters and digits (no quote, space,
+      # slash, dot or bracket): not sources. The column-choice, SSRF and HTMX rules add the
+      # last two after this list, as letters can name a column, a host or a function: listing
+      # them here and as sanitizers elsewhere would not work (where an expression is both a
+      # source and a sanitizer, Opengrep and Semgrep disagree). The header bag has neither getter.
+      - pattern: $REQUEST->query->getString(...)
+      - pattern: $REQUEST->request->getString(...)
+      - pattern: $REQUEST->cookies->getString(...)
       - patterns:
-          - pattern: $REQUEST->get(...)
+          - pattern-either:
+              - pattern: $REQUEST->query->filter($KEY)
+              - pattern: $REQUEST->query->filter($KEY, $DEFAULT)
+              - pattern: $REQUEST->request->filter($KEY)
+              - pattern: $REQUEST->request->filter($KEY, $DEFAULT)
+              - pattern: $REQUEST->cookies->filter($KEY)
+              - pattern: $REQUEST->cookies->filter($KEY, $DEFAULT)
+              - patterns:
+                  - pattern-either:
+                      - pattern: $REQUEST->query->filter($KEY, $DEFAULT, $FILTER, ...)
+                      - pattern: $REQUEST->request->filter($KEY, $DEFAULT, $FILTER, ...)
+                      - pattern: $REQUEST->cookies->filter($KEY, $DEFAULT, $FILTER, ...)
+                  - metavariable-regex:
+                      metavariable: $FILTER
+                      regex: '^(?!\\?FILTER_VALIDATE_(INT|FLOAT|BOOL|BOOLEAN)$)'
+      # $request->get('x') (removed in Symfony 8, so Drupal 10/11 code), getPayload() (the body
+      # as a bag, form fields or a JSON object: the bag is the source, its typed getters are
+      # sanitizers) and toArray() (the JSON body): only when the receiver is a request, not
+      # config, a cache, an entity, an event or a message, which have methods of these names.
+      - patterns:
+          - pattern-either:
+              - pattern: $REQUEST->get(...)
+              - pattern: $REQUEST->getPayload()
+              - pattern: $REQUEST->toArray()
           - metavariable-regex:
               metavariable: $REQUEST
               regex: '(?i).*request(\(\))?$'
+      # The raw route parameters (strings from the path, before upcasting). Other route
+      # attributes are not: `node` is an upcast entity, `_route` a route name.
+      - pattern: $REQUEST->attributes->get('_raw_variables')
+      # HTMX request headers (HX-Current-URL, HX-Target, HX-Source, HX-Trigger-Name, ...), which
+      # the client sets: HtmxRequestInfoTrait, used by FormBase. getHtmxPrompt() and
+      # getHtmxTrigger() are Drupal 11 only, getHtmxSource() and getHtmxRequestType() Drupal 12.
+      - pattern: $THIS->getHtmxCurrentUrl()
+      - pattern: $THIS->getHtmxTarget()
+      - pattern: $THIS->getHtmxSource()
+      - pattern: $THIS->getHtmxTrigger()
+      - pattern: $THIS->getHtmxTriggerName()
+      - pattern: $THIS->getHtmxRequestType()
+      - pattern: $THIS->getHtmxPrompt()
       # Only the entries of $_SERVER a client controls (headers, the URI); DOCUMENT_ROOT is not input.
       - patterns:
           - pattern: $_SERVER[$KEY]
@@ -111,6 +162,20 @@ rules:
           - metavariable-regex:
               metavariable: $CLASS
               regex: '^(\\?([A-Za-z0-9_]+\\)*Entity\\[A-Za-z0-9_]+|Node|NodeType|Media|MediaType|Term|Vocabulary|File|User|Role|Comment|Paragraph|ParagraphsType|BlockContent|MenuLinkContent|Webform|WebformSubmission|Product|ProductVariation|Order|Store|PathAlias|Redirect)$'
+      # Typed getters of a request bag (getPayload() is a source): a number, digits, a boolean,
+      # an enum case.
+      - pattern: $BAG->getInt(...)
+      - pattern: $BAG->getDigits(...)
+      - pattern: $BAG->getBoolean(...)
+      - pattern: $BAG->getEnum(...)
+      - patterns:
+          - pattern: $BAG->filter($KEY, $DEFAULT, $FILTER, ...)
+          - metavariable-regex:
+              metavariable: $FILTER
+              regex: '^\\?FILTER_VALIDATE_(INT|FLOAT|BOOL|BOOLEAN)$'
+      # Letters and digits only: no quote, space, slash, dot or bracket.
+      - pattern: $BAG->getAlpha(...)
+      - pattern: $BAG->getAlnum(...)
     pattern-sinks:
       - patterns:
           - pattern: new TrustedRedirectResponse($URL, ...)
@@ -127,7 +192,8 @@ rules:
     severity: ERROR
     message: >-
       User input (a request parameter or a submitted form value) reaches raw SQL (query(), queryRange(), where(), having(),
-      addExpression()), the operator of condition() / havingCondition() / conditionAggregate(), or the
+      addExpression(), the expression of an update or merge query, a join condition or join type),
+      the operator of condition() / havingCondition() / conditionAggregate(), or the
       function of an aggregate entity query (conditionAggregate(), aggregate(), sortAggregate(), ...).
       Use placeholders with an arguments array, or condition() with the value as its
       second argument. Core writes the condition() operator into the SQL as it is: it refuses only `UNION` and the
@@ -143,8 +209,12 @@ rules:
       confidence: HIGH
       triage: >-
         True positive when the value is part of the SQL string. False positive when it only
-        appears in the placeholder arguments, which the rule does not report because the
-        sink is the first argument.
+        appears in the placeholder arguments: the rule reports the SQL snippet (the first
+        argument of query() or where(), the second of expression(), the third of a join), the
+        condition() operator and the aggregate function, never the arguments array or the
+        value of condition(). A join condition built as a condition object in another way
+        than `$database->condition()`, `andConditionGroup()`, `orConditionGroup()` or
+        `new Condition()` carries its values' taint and is a false positive.
         The condition() operator (third argument) is reported on database queries and on
         entity queries alike: an entity query passes an operator it does not know to the
         database condition unchanged. A configuration entity query
@@ -178,12 +248,58 @@ rules:
       - pattern: $REQUEST->getContent()
       - pattern: $REQUEST->query->all(...)
       - pattern: $REQUEST->request->all(...)
-      # $request->get('x'): only when the receiver is a request, not config, a cache or an entity.
+      # InputBag getters that hand out the raw string: getString(), and filter() unless the
+      # filter validates a number or a boolean (the default FILTER_DEFAULT changes nothing).
+      # getInt(), getDigits(), getBoolean() and getEnum() return a number, digits, a boolean or
+      # an enum case, and getAlpha() / getAlnum() only letters and digits (no quote, space,
+      # slash, dot or bracket): not sources. The column-choice, SSRF and HTMX rules add the
+      # last two after this list, as letters can name a column, a host or a function: listing
+      # them here and as sanitizers elsewhere would not work (where an expression is both a
+      # source and a sanitizer, Opengrep and Semgrep disagree). The header bag has neither getter.
+      - pattern: $REQUEST->query->getString(...)
+      - pattern: $REQUEST->request->getString(...)
+      - pattern: $REQUEST->cookies->getString(...)
       - patterns:
-          - pattern: $REQUEST->get(...)
+          - pattern-either:
+              - pattern: $REQUEST->query->filter($KEY)
+              - pattern: $REQUEST->query->filter($KEY, $DEFAULT)
+              - pattern: $REQUEST->request->filter($KEY)
+              - pattern: $REQUEST->request->filter($KEY, $DEFAULT)
+              - pattern: $REQUEST->cookies->filter($KEY)
+              - pattern: $REQUEST->cookies->filter($KEY, $DEFAULT)
+              - patterns:
+                  - pattern-either:
+                      - pattern: $REQUEST->query->filter($KEY, $DEFAULT, $FILTER, ...)
+                      - pattern: $REQUEST->request->filter($KEY, $DEFAULT, $FILTER, ...)
+                      - pattern: $REQUEST->cookies->filter($KEY, $DEFAULT, $FILTER, ...)
+                  - metavariable-regex:
+                      metavariable: $FILTER
+                      regex: '^(?!\\?FILTER_VALIDATE_(INT|FLOAT|BOOL|BOOLEAN)$)'
+      # $request->get('x') (removed in Symfony 8, so Drupal 10/11 code), getPayload() (the body
+      # as a bag, form fields or a JSON object: the bag is the source, its typed getters are
+      # sanitizers) and toArray() (the JSON body): only when the receiver is a request, not
+      # config, a cache, an entity, an event or a message, which have methods of these names.
+      - patterns:
+          - pattern-either:
+              - pattern: $REQUEST->get(...)
+              - pattern: $REQUEST->getPayload()
+              - pattern: $REQUEST->toArray()
           - metavariable-regex:
               metavariable: $REQUEST
               regex: '(?i).*request(\(\))?$'
+      # The raw route parameters (strings from the path, before upcasting). Other route
+      # attributes are not: `node` is an upcast entity, `_route` a route name.
+      - pattern: $REQUEST->attributes->get('_raw_variables')
+      # HTMX request headers (HX-Current-URL, HX-Target, HX-Source, HX-Trigger-Name, ...), which
+      # the client sets: HtmxRequestInfoTrait, used by FormBase. getHtmxPrompt() and
+      # getHtmxTrigger() are Drupal 11 only, getHtmxSource() and getHtmxRequestType() Drupal 12.
+      - pattern: $THIS->getHtmxCurrentUrl()
+      - pattern: $THIS->getHtmxTarget()
+      - pattern: $THIS->getHtmxSource()
+      - pattern: $THIS->getHtmxTrigger()
+      - pattern: $THIS->getHtmxTriggerName()
+      - pattern: $THIS->getHtmxRequestType()
+      - pattern: $THIS->getHtmxPrompt()
       # Only the entries of $_SERVER a client controls (headers, the URI); DOCUMENT_ROOT is not input.
       - patterns:
           - pattern: $_SERVER[$KEY]
@@ -221,6 +337,20 @@ rules:
           - metavariable-regex:
               metavariable: $CLASS
               regex: '^(\\?([A-Za-z0-9_]+\\)*Entity\\[A-Za-z0-9_]+|Node|NodeType|Media|MediaType|Term|Vocabulary|File|User|Role|Comment|Paragraph|ParagraphsType|BlockContent|MenuLinkContent|Webform|WebformSubmission|Product|ProductVariation|Order|Store|PathAlias|Redirect)$'
+      # Typed getters of a request bag (getPayload() is a source): a number, digits, a boolean,
+      # an enum case.
+      - pattern: $BAG->getInt(...)
+      - pattern: $BAG->getDigits(...)
+      - pattern: $BAG->getBoolean(...)
+      - pattern: $BAG->getEnum(...)
+      - patterns:
+          - pattern: $BAG->filter($KEY, $DEFAULT, $FILTER, ...)
+          - metavariable-regex:
+              metavariable: $FILTER
+              regex: '^\\?FILTER_VALIDATE_(INT|FLOAT|BOOL|BOOLEAN)$'
+      # Letters and digits only: no quote, space, slash, dot or bracket.
+      - pattern: $BAG->getAlpha(...)
+      - pattern: $BAG->getAlnum(...)
       - pattern: (int) $X
       - pattern: intval(...)
       - pattern: $DB->escapeField(...)
@@ -235,7 +365,44 @@ rules:
               - pattern: $QUERY->where($SQL, ...)
               - pattern: $QUERY->having($SQL, ...)
               - pattern: $QUERY->addExpression($SQL, ...)
+              # The value expression of an update or merge query: written after `SET field=` as it is.
+              - pattern: $QUERY->expression($FIELD, $SQL, ...)
           - focus-metavariable: $SQL
+      # Join conditions are raw SQL snippets (`' ON ' . $condition`). Not a condition object
+      # (`$database->condition('AND')`, `$query->andConditionGroup()` / `orConditionGroup()`,
+      # `new Condition()`), which compiles its values as placeholders.
+      - patterns:
+          - pattern-either:
+              - pattern: $QUERY->join($TABLE, $ALIAS, $SQL, ...)
+              - pattern: $QUERY->innerJoin($TABLE, $ALIAS, $SQL, ...)
+              - pattern: $QUERY->leftJoin($TABLE, $ALIAS, $SQL, ...)
+              - pattern: $QUERY->addJoin($TYPE, $TABLE, $ALIAS, $SQL, ...)
+          - pattern-not: $QUERY->$JOIN($TABLE, $ALIAS, <... $DB->condition($CONJUNCTION) ...>, ...)
+          - pattern-not: $QUERY->$JOIN($TABLE, $ALIAS, <... new Condition(...) ...>, ...)
+          - pattern-not: $QUERY->addJoin($TYPE, $TABLE, $ALIAS, <... $DB->condition($CONJUNCTION) ...>, ...)
+          - pattern-not: $QUERY->addJoin($TYPE, $TABLE, $ALIAS, <... new Condition(...) ...>, ...)
+          - pattern-not: $QUERY->$JOIN($TABLE, $ALIAS, <... $GROUP->andConditionGroup() ...>, ...)
+          - pattern-not: $QUERY->$JOIN($TABLE, $ALIAS, <... $GROUP->orConditionGroup() ...>, ...)
+          - pattern-not: $QUERY->addJoin($TYPE, $TABLE, $ALIAS, <... $GROUP->andConditionGroup() ...>, ...)
+          - pattern-not: $QUERY->addJoin($TYPE, $TABLE, $ALIAS, <... $GROUP->orConditionGroup() ...>, ...)
+          - pattern-not-inside: |
+              $SQL = <... $DB->condition($CONJUNCTION) ...>;
+              ...
+          - pattern-not-inside: |
+              $SQL = <... $GROUP->andConditionGroup() ...>;
+              ...
+          - pattern-not-inside: |
+              $SQL = <... $GROUP->orConditionGroup() ...>;
+              ...
+          - pattern-not-inside: |
+              $SQL = <... new Condition(...) ...>;
+              ...
+          - focus-metavariable: $SQL
+      # addJoin() writes its type before `JOIN` as it is (no list, no check), whatever the
+      # condition is: its own sink, without the condition-object exclusions above.
+      - patterns:
+          - pattern: $QUERY->addJoin($TYPE, ...)
+          - focus-metavariable: $TYPE
       # The operator of condition() and havingCondition(): core refuses only UNION and
       # [-'"();] and writes any other operator into the SQL verbatim (upper-cased). The
       # trailing ... is the langcode of an entity query condition.
@@ -269,10 +436,13 @@ rules:
     severity: INFO
     message: >-
       User input (a request parameter or a submitted form value) chooses the field of condition(),
-      havingCondition(), conditionAggregate() or aggregate(), or the sort field of orderBy(), sort()
-      or sortAggregate(). This is not
+      havingCondition(), conditionAggregate(), aggregate(), isNull() / isNotNull(), exists() / notExists()
+      or existsAggregate() / notExistsAggregate(), the sort field of orderBy(), sort()
+      or sortAggregate(), or a selected column (fields(), addField()). This is not
       SQL injection: core escapes the name (a database query keeps only `[A-Za-z0-9_.]`, an entity
-      query accepts only a field of the entity type). The risk is the choice of column: whoever can filter or sort by any column can read a column the page does not show, one
+      query accepts only a field of the entity type). The risk is the choice of column: a selected
+      column is returned as it is (fields('u', [$column]) can return the password hash), and whoever
+      can filter or sort by any column can read a column the page does not show, one
       comparison at a time, for example by sorting users by the password-hash column, or an entity query by
       `uid.entity.pass`. Map the input to a fixed list of fields.
     metadata:
@@ -282,7 +452,12 @@ rules:
       owasp: ["A01:2021 - Broken Access Control"]
       confidence: LOW
       triage: >-
-        An audit rule: it reports every query whose field or sort field comes from input.
+        An audit rule: it reports every query whose field, sort field or selected column
+        comes from input. A selected column (fields(), addField()) is a true positive as soon
+        as the result reaches the caller and the column is not one they may read.
+        exists() / notExists() are reported on an entity query (a field name) and on a
+        receiver named like a query or a condition group; the database form takes a subquery,
+        and one built from input values carries their taint: a false positive.
         True positive when the caller can name a column or field that they should not see
         (a password hash, a token, an e-mail address, an unpublished flag, a field of a
         referenced entity) and the order or the number of results tells them something
@@ -318,12 +493,58 @@ rules:
       - pattern: $REQUEST->getContent()
       - pattern: $REQUEST->query->all(...)
       - pattern: $REQUEST->request->all(...)
-      # $request->get('x'): only when the receiver is a request, not config, a cache or an entity.
+      # InputBag getters that hand out the raw string: getString(), and filter() unless the
+      # filter validates a number or a boolean (the default FILTER_DEFAULT changes nothing).
+      # getInt(), getDigits(), getBoolean() and getEnum() return a number, digits, a boolean or
+      # an enum case, and getAlpha() / getAlnum() only letters and digits (no quote, space,
+      # slash, dot or bracket): not sources. The column-choice, SSRF and HTMX rules add the
+      # last two after this list, as letters can name a column, a host or a function: listing
+      # them here and as sanitizers elsewhere would not work (where an expression is both a
+      # source and a sanitizer, Opengrep and Semgrep disagree). The header bag has neither getter.
+      - pattern: $REQUEST->query->getString(...)
+      - pattern: $REQUEST->request->getString(...)
+      - pattern: $REQUEST->cookies->getString(...)
       - patterns:
-          - pattern: $REQUEST->get(...)
+          - pattern-either:
+              - pattern: $REQUEST->query->filter($KEY)
+              - pattern: $REQUEST->query->filter($KEY, $DEFAULT)
+              - pattern: $REQUEST->request->filter($KEY)
+              - pattern: $REQUEST->request->filter($KEY, $DEFAULT)
+              - pattern: $REQUEST->cookies->filter($KEY)
+              - pattern: $REQUEST->cookies->filter($KEY, $DEFAULT)
+              - patterns:
+                  - pattern-either:
+                      - pattern: $REQUEST->query->filter($KEY, $DEFAULT, $FILTER, ...)
+                      - pattern: $REQUEST->request->filter($KEY, $DEFAULT, $FILTER, ...)
+                      - pattern: $REQUEST->cookies->filter($KEY, $DEFAULT, $FILTER, ...)
+                  - metavariable-regex:
+                      metavariable: $FILTER
+                      regex: '^(?!\\?FILTER_VALIDATE_(INT|FLOAT|BOOL|BOOLEAN)$)'
+      # $request->get('x') (removed in Symfony 8, so Drupal 10/11 code), getPayload() (the body
+      # as a bag, form fields or a JSON object: the bag is the source, its typed getters are
+      # sanitizers) and toArray() (the JSON body): only when the receiver is a request, not
+      # config, a cache, an entity, an event or a message, which have methods of these names.
+      - patterns:
+          - pattern-either:
+              - pattern: $REQUEST->get(...)
+              - pattern: $REQUEST->getPayload()
+              - pattern: $REQUEST->toArray()
           - metavariable-regex:
               metavariable: $REQUEST
               regex: '(?i).*request(\(\))?$'
+      # The raw route parameters (strings from the path, before upcasting). Other route
+      # attributes are not: `node` is an upcast entity, `_route` a route name.
+      - pattern: $REQUEST->attributes->get('_raw_variables')
+      # HTMX request headers (HX-Current-URL, HX-Target, HX-Source, HX-Trigger-Name, ...), which
+      # the client sets: HtmxRequestInfoTrait, used by FormBase. getHtmxPrompt() and
+      # getHtmxTrigger() are Drupal 11 only, getHtmxSource() and getHtmxRequestType() Drupal 12.
+      - pattern: $THIS->getHtmxCurrentUrl()
+      - pattern: $THIS->getHtmxTarget()
+      - pattern: $THIS->getHtmxSource()
+      - pattern: $THIS->getHtmxTrigger()
+      - pattern: $THIS->getHtmxTriggerName()
+      - pattern: $THIS->getHtmxRequestType()
+      - pattern: $THIS->getHtmxPrompt()
       # Only the entries of $_SERVER a client controls (headers, the URI); DOCUMENT_ROOT is not input.
       - patterns:
           - pattern: $_SERVER[$KEY]
@@ -340,6 +561,14 @@ rules:
           - metavariable-regex:
               metavariable: $FORM_STATE
               regex: '(?s)^.*((\$|_|->|[Ss]ub)[Ff]orm_?[Ss]tate|[a-z0-9]FormState)(\(\))?(\s*->\s*cleanValues\(\))?$'
+      # Here too, unlike the other rules: letters and digits are enough to name a column (`pass`,
+      # `mail`).
+      - pattern: $REQUEST->query->getAlpha(...)
+      - pattern: $REQUEST->query->getAlnum(...)
+      - pattern: $REQUEST->request->getAlpha(...)
+      - pattern: $REQUEST->request->getAlnum(...)
+      - pattern: $REQUEST->cookies->getAlpha(...)
+      - pattern: $REQUEST->cookies->getAlnum(...)
     pattern-sanitizers:
       # An entity loaded by an id from the input: its fields come from the database, not from
       # the request (a field a user filled in earlier is stored input, which the pattern rules
@@ -361,6 +590,17 @@ rules:
           - metavariable-regex:
               metavariable: $CLASS
               regex: '^(\\?([A-Za-z0-9_]+\\)*Entity\\[A-Za-z0-9_]+|Node|NodeType|Media|MediaType|Term|Vocabulary|File|User|Role|Comment|Paragraph|ParagraphsType|BlockContent|MenuLinkContent|Webform|WebformSubmission|Product|ProductVariation|Order|Store|PathAlias|Redirect)$'
+      # Typed getters of a request bag (getPayload() is a source): a number, digits, a boolean,
+      # an enum case.
+      - pattern: $BAG->getInt(...)
+      - pattern: $BAG->getDigits(...)
+      - pattern: $BAG->getBoolean(...)
+      - pattern: $BAG->getEnum(...)
+      - patterns:
+          - pattern: $BAG->filter($KEY, $DEFAULT, $FILTER, ...)
+          - metavariable-regex:
+              metavariable: $FILTER
+              regex: '^\\?FILTER_VALIDATE_(INT|FLOAT|BOOL|BOOLEAN)$'
       - pattern: (int) $X
       - pattern: intval(...)
       # escapeField() is no sanitizer here: it keeps the column name, which is the risk.
@@ -378,6 +618,31 @@ rules:
               - pattern: $QUERY->orderBy($FIELD, ...)
               - pattern: $QUERY->sort($FIELD, ...)
               - pattern: $QUERY->sortAggregate($FIELD, $FUNC, ...)
+              - pattern: $QUERY->existsAggregate($FIELD, $FUNC, ...)
+              - pattern: $QUERY->notExistsAggregate($FIELD, $FUNC, ...)
+              - pattern: $QUERY->isNull($FIELD)
+              - pattern: $QUERY->isNotNull($FIELD)
+              # Selected columns: the field names of a select query. fields() of an insert,
+              # update or merge query takes values (or field names, then values), not a table
+              # alias: only the select form, whose first argument is the alias, a literal.
+              - pattern: $QUERY->fields('...', $FIELD)
+              - pattern: $QUERY->fields("...", $FIELD)
+              - pattern: $QUERY->addField($ALIAS, $FIELD, ...)
+          - focus-metavariable: $FIELD
+      # exists() / notExists(): a field on an entity query, a subquery on a database query, a
+      # file or a key on many other objects. Only on a receiver that looks like a query or a
+      # condition group, and not with a database subquery.
+      - patterns:
+          - pattern-either:
+              - pattern: $QUERY->exists($FIELD, ...)
+              - pattern: $QUERY->notExists($FIELD, ...)
+          - metavariable-regex:
+              metavariable: $QUERY
+              regex: '(?is)^(.*(query|condition|group).*|\$(q|or|and))$'
+          - pattern-not: $QUERY->$EXISTS(<... $DB->select(...) ...>, ...)
+          - pattern-not-inside: |
+              $FIELD = <... $DB->select(...) ...>;
+              ...
           - focus-metavariable: $FIELD
 
   - id: drupal-ssrf-from-request
@@ -422,12 +687,58 @@ rules:
       - pattern: $REQUEST->getContent()
       - pattern: $REQUEST->query->all(...)
       - pattern: $REQUEST->request->all(...)
-      # $request->get('x'): only when the receiver is a request, not config, a cache or an entity.
+      # InputBag getters that hand out the raw string: getString(), and filter() unless the
+      # filter validates a number or a boolean (the default FILTER_DEFAULT changes nothing).
+      # getInt(), getDigits(), getBoolean() and getEnum() return a number, digits, a boolean or
+      # an enum case, and getAlpha() / getAlnum() only letters and digits (no quote, space,
+      # slash, dot or bracket): not sources. The column-choice, SSRF and HTMX rules add the
+      # last two after this list, as letters can name a column, a host or a function: listing
+      # them here and as sanitizers elsewhere would not work (where an expression is both a
+      # source and a sanitizer, Opengrep and Semgrep disagree). The header bag has neither getter.
+      - pattern: $REQUEST->query->getString(...)
+      - pattern: $REQUEST->request->getString(...)
+      - pattern: $REQUEST->cookies->getString(...)
       - patterns:
-          - pattern: $REQUEST->get(...)
+          - pattern-either:
+              - pattern: $REQUEST->query->filter($KEY)
+              - pattern: $REQUEST->query->filter($KEY, $DEFAULT)
+              - pattern: $REQUEST->request->filter($KEY)
+              - pattern: $REQUEST->request->filter($KEY, $DEFAULT)
+              - pattern: $REQUEST->cookies->filter($KEY)
+              - pattern: $REQUEST->cookies->filter($KEY, $DEFAULT)
+              - patterns:
+                  - pattern-either:
+                      - pattern: $REQUEST->query->filter($KEY, $DEFAULT, $FILTER, ...)
+                      - pattern: $REQUEST->request->filter($KEY, $DEFAULT, $FILTER, ...)
+                      - pattern: $REQUEST->cookies->filter($KEY, $DEFAULT, $FILTER, ...)
+                  - metavariable-regex:
+                      metavariable: $FILTER
+                      regex: '^(?!\\?FILTER_VALIDATE_(INT|FLOAT|BOOL|BOOLEAN)$)'
+      # $request->get('x') (removed in Symfony 8, so Drupal 10/11 code), getPayload() (the body
+      # as a bag, form fields or a JSON object: the bag is the source, its typed getters are
+      # sanitizers) and toArray() (the JSON body): only when the receiver is a request, not
+      # config, a cache, an entity, an event or a message, which have methods of these names.
+      - patterns:
+          - pattern-either:
+              - pattern: $REQUEST->get(...)
+              - pattern: $REQUEST->getPayload()
+              - pattern: $REQUEST->toArray()
           - metavariable-regex:
               metavariable: $REQUEST
               regex: '(?i).*request(\(\))?$'
+      # The raw route parameters (strings from the path, before upcasting). Other route
+      # attributes are not: `node` is an upcast entity, `_route` a route name.
+      - pattern: $REQUEST->attributes->get('_raw_variables')
+      # HTMX request headers (HX-Current-URL, HX-Target, HX-Source, HX-Trigger-Name, ...), which
+      # the client sets: HtmxRequestInfoTrait, used by FormBase. getHtmxPrompt() and
+      # getHtmxTrigger() are Drupal 11 only, getHtmxSource() and getHtmxRequestType() Drupal 12.
+      - pattern: $THIS->getHtmxCurrentUrl()
+      - pattern: $THIS->getHtmxTarget()
+      - pattern: $THIS->getHtmxSource()
+      - pattern: $THIS->getHtmxTrigger()
+      - pattern: $THIS->getHtmxTriggerName()
+      - pattern: $THIS->getHtmxRequestType()
+      - pattern: $THIS->getHtmxPrompt()
       # Only the entries of $_SERVER a client controls (headers, the URI); DOCUMENT_ROOT is not input.
       - patterns:
           - pattern: $_SERVER[$KEY]
@@ -444,6 +755,14 @@ rules:
           - metavariable-regex:
               metavariable: $FORM_STATE
               regex: '(?s)^.*((\$|_|->|[Ss]ub)[Ff]orm_?[Ss]tate|[a-z0-9]FormState)(\(\))?(\s*->\s*cleanValues\(\))?$'
+      # Here too, unlike the other rules: letters and digits are enough to name a host
+      # (`localhost`, an internal service name).
+      - pattern: $REQUEST->query->getAlpha(...)
+      - pattern: $REQUEST->query->getAlnum(...)
+      - pattern: $REQUEST->request->getAlpha(...)
+      - pattern: $REQUEST->request->getAlnum(...)
+      - pattern: $REQUEST->cookies->getAlpha(...)
+      - pattern: $REQUEST->cookies->getAlnum(...)
     # Encoding a value keeps it inside the query or path of a URL with a fixed host.
     pattern-sanitizers:
       # An entity loaded by an id from the input: its fields come from the database, not from
@@ -466,6 +785,17 @@ rules:
           - metavariable-regex:
               metavariable: $CLASS
               regex: '^(\\?([A-Za-z0-9_]+\\)*Entity\\[A-Za-z0-9_]+|Node|NodeType|Media|MediaType|Term|Vocabulary|File|User|Role|Comment|Paragraph|ParagraphsType|BlockContent|MenuLinkContent|Webform|WebformSubmission|Product|ProductVariation|Order|Store|PathAlias|Redirect)$'
+      # Typed getters of a request bag (getPayload() is a source): a number, digits, a boolean,
+      # an enum case.
+      - pattern: $BAG->getInt(...)
+      - pattern: $BAG->getDigits(...)
+      - pattern: $BAG->getBoolean(...)
+      - pattern: $BAG->getEnum(...)
+      - patterns:
+          - pattern: $BAG->filter($KEY, $DEFAULT, $FILTER, ...)
+          - metavariable-regex:
+              metavariable: $FILTER
+              regex: '^\\?FILTER_VALIDATE_(INT|FLOAT|BOOL|BOOLEAN)$'
       - pattern: rawurlencode(...)
       - pattern: urlencode(...)
       - pattern: http_build_query(...)
@@ -538,12 +868,58 @@ rules:
       - pattern: $REQUEST->getContent()
       - pattern: $REQUEST->query->all(...)
       - pattern: $REQUEST->request->all(...)
-      # $request->get('x'): only when the receiver is a request, not config, a cache or an entity.
+      # InputBag getters that hand out the raw string: getString(), and filter() unless the
+      # filter validates a number or a boolean (the default FILTER_DEFAULT changes nothing).
+      # getInt(), getDigits(), getBoolean() and getEnum() return a number, digits, a boolean or
+      # an enum case, and getAlpha() / getAlnum() only letters and digits (no quote, space,
+      # slash, dot or bracket): not sources. The column-choice, SSRF and HTMX rules add the
+      # last two after this list, as letters can name a column, a host or a function: listing
+      # them here and as sanitizers elsewhere would not work (where an expression is both a
+      # source and a sanitizer, Opengrep and Semgrep disagree). The header bag has neither getter.
+      - pattern: $REQUEST->query->getString(...)
+      - pattern: $REQUEST->request->getString(...)
+      - pattern: $REQUEST->cookies->getString(...)
       - patterns:
-          - pattern: $REQUEST->get(...)
+          - pattern-either:
+              - pattern: $REQUEST->query->filter($KEY)
+              - pattern: $REQUEST->query->filter($KEY, $DEFAULT)
+              - pattern: $REQUEST->request->filter($KEY)
+              - pattern: $REQUEST->request->filter($KEY, $DEFAULT)
+              - pattern: $REQUEST->cookies->filter($KEY)
+              - pattern: $REQUEST->cookies->filter($KEY, $DEFAULT)
+              - patterns:
+                  - pattern-either:
+                      - pattern: $REQUEST->query->filter($KEY, $DEFAULT, $FILTER, ...)
+                      - pattern: $REQUEST->request->filter($KEY, $DEFAULT, $FILTER, ...)
+                      - pattern: $REQUEST->cookies->filter($KEY, $DEFAULT, $FILTER, ...)
+                  - metavariable-regex:
+                      metavariable: $FILTER
+                      regex: '^(?!\\?FILTER_VALIDATE_(INT|FLOAT|BOOL|BOOLEAN)$)'
+      # $request->get('x') (removed in Symfony 8, so Drupal 10/11 code), getPayload() (the body
+      # as a bag, form fields or a JSON object: the bag is the source, its typed getters are
+      # sanitizers) and toArray() (the JSON body): only when the receiver is a request, not
+      # config, a cache, an entity, an event or a message, which have methods of these names.
+      - patterns:
+          - pattern-either:
+              - pattern: $REQUEST->get(...)
+              - pattern: $REQUEST->getPayload()
+              - pattern: $REQUEST->toArray()
           - metavariable-regex:
               metavariable: $REQUEST
               regex: '(?i).*request(\(\))?$'
+      # The raw route parameters (strings from the path, before upcasting). Other route
+      # attributes are not: `node` is an upcast entity, `_route` a route name.
+      - pattern: $REQUEST->attributes->get('_raw_variables')
+      # HTMX request headers (HX-Current-URL, HX-Target, HX-Source, HX-Trigger-Name, ...), which
+      # the client sets: HtmxRequestInfoTrait, used by FormBase. getHtmxPrompt() and
+      # getHtmxTrigger() are Drupal 11 only, getHtmxSource() and getHtmxRequestType() Drupal 12.
+      - pattern: $THIS->getHtmxCurrentUrl()
+      - pattern: $THIS->getHtmxTarget()
+      - pattern: $THIS->getHtmxSource()
+      - pattern: $THIS->getHtmxTrigger()
+      - pattern: $THIS->getHtmxTriggerName()
+      - pattern: $THIS->getHtmxRequestType()
+      - pattern: $THIS->getHtmxPrompt()
       # Only the entries of $_SERVER a client controls (headers, the URI); DOCUMENT_ROOT is not input.
       - patterns:
           - pattern: $_SERVER[$KEY]
@@ -581,6 +957,20 @@ rules:
           - metavariable-regex:
               metavariable: $CLASS
               regex: '^(\\?([A-Za-z0-9_]+\\)*Entity\\[A-Za-z0-9_]+|Node|NodeType|Media|MediaType|Term|Vocabulary|File|User|Role|Comment|Paragraph|ParagraphsType|BlockContent|MenuLinkContent|Webform|WebformSubmission|Product|ProductVariation|Order|Store|PathAlias|Redirect)$'
+      # Typed getters of a request bag (getPayload() is a source): a number, digits, a boolean,
+      # an enum case.
+      - pattern: $BAG->getInt(...)
+      - pattern: $BAG->getDigits(...)
+      - pattern: $BAG->getBoolean(...)
+      - pattern: $BAG->getEnum(...)
+      - patterns:
+          - pattern: $BAG->filter($KEY, $DEFAULT, $FILTER, ...)
+          - metavariable-regex:
+              metavariable: $FILTER
+              regex: '^\\?FILTER_VALIDATE_(INT|FLOAT|BOOL|BOOLEAN)$'
+      # Letters and digits only: no quote, space, slash, dot or bracket.
+      - pattern: $BAG->getAlpha(...)
+      - pattern: $BAG->getAlnum(...)
       - pattern: Xss::filter(...)
       - pattern: Xss::filterAdmin(...)
       - pattern: Html::escape(...)
@@ -651,12 +1041,58 @@ rules:
       - pattern: $REQUEST->getContent()
       - pattern: $REQUEST->query->all(...)
       - pattern: $REQUEST->request->all(...)
-      # $request->get('x'): only when the receiver is a request, not config, a cache or an entity.
+      # InputBag getters that hand out the raw string: getString(), and filter() unless the
+      # filter validates a number or a boolean (the default FILTER_DEFAULT changes nothing).
+      # getInt(), getDigits(), getBoolean() and getEnum() return a number, digits, a boolean or
+      # an enum case, and getAlpha() / getAlnum() only letters and digits (no quote, space,
+      # slash, dot or bracket): not sources. The column-choice, SSRF and HTMX rules add the
+      # last two after this list, as letters can name a column, a host or a function: listing
+      # them here and as sanitizers elsewhere would not work (where an expression is both a
+      # source and a sanitizer, Opengrep and Semgrep disagree). The header bag has neither getter.
+      - pattern: $REQUEST->query->getString(...)
+      - pattern: $REQUEST->request->getString(...)
+      - pattern: $REQUEST->cookies->getString(...)
       - patterns:
-          - pattern: $REQUEST->get(...)
+          - pattern-either:
+              - pattern: $REQUEST->query->filter($KEY)
+              - pattern: $REQUEST->query->filter($KEY, $DEFAULT)
+              - pattern: $REQUEST->request->filter($KEY)
+              - pattern: $REQUEST->request->filter($KEY, $DEFAULT)
+              - pattern: $REQUEST->cookies->filter($KEY)
+              - pattern: $REQUEST->cookies->filter($KEY, $DEFAULT)
+              - patterns:
+                  - pattern-either:
+                      - pattern: $REQUEST->query->filter($KEY, $DEFAULT, $FILTER, ...)
+                      - pattern: $REQUEST->request->filter($KEY, $DEFAULT, $FILTER, ...)
+                      - pattern: $REQUEST->cookies->filter($KEY, $DEFAULT, $FILTER, ...)
+                  - metavariable-regex:
+                      metavariable: $FILTER
+                      regex: '^(?!\\?FILTER_VALIDATE_(INT|FLOAT|BOOL|BOOLEAN)$)'
+      # $request->get('x') (removed in Symfony 8, so Drupal 10/11 code), getPayload() (the body
+      # as a bag, form fields or a JSON object: the bag is the source, its typed getters are
+      # sanitizers) and toArray() (the JSON body): only when the receiver is a request, not
+      # config, a cache, an entity, an event or a message, which have methods of these names.
+      - patterns:
+          - pattern-either:
+              - pattern: $REQUEST->get(...)
+              - pattern: $REQUEST->getPayload()
+              - pattern: $REQUEST->toArray()
           - metavariable-regex:
               metavariable: $REQUEST
               regex: '(?i).*request(\(\))?$'
+      # The raw route parameters (strings from the path, before upcasting). Other route
+      # attributes are not: `node` is an upcast entity, `_route` a route name.
+      - pattern: $REQUEST->attributes->get('_raw_variables')
+      # HTMX request headers (HX-Current-URL, HX-Target, HX-Source, HX-Trigger-Name, ...), which
+      # the client sets: HtmxRequestInfoTrait, used by FormBase. getHtmxPrompt() and
+      # getHtmxTrigger() are Drupal 11 only, getHtmxSource() and getHtmxRequestType() Drupal 12.
+      - pattern: $THIS->getHtmxCurrentUrl()
+      - pattern: $THIS->getHtmxTarget()
+      - pattern: $THIS->getHtmxSource()
+      - pattern: $THIS->getHtmxTrigger()
+      - pattern: $THIS->getHtmxTriggerName()
+      - pattern: $THIS->getHtmxRequestType()
+      - pattern: $THIS->getHtmxPrompt()
       # Only the entries of $_SERVER a client controls (headers, the URI); DOCUMENT_ROOT is not input.
       - patterns:
           - pattern: $_SERVER[$KEY]
@@ -694,6 +1130,20 @@ rules:
           - metavariable-regex:
               metavariable: $CLASS
               regex: '^(\\?([A-Za-z0-9_]+\\)*Entity\\[A-Za-z0-9_]+|Node|NodeType|Media|MediaType|Term|Vocabulary|File|User|Role|Comment|Paragraph|ParagraphsType|BlockContent|MenuLinkContent|Webform|WebformSubmission|Product|ProductVariation|Order|Store|PathAlias|Redirect)$'
+      # Typed getters of a request bag (getPayload() is a source): a number, digits, a boolean,
+      # an enum case.
+      - pattern: $BAG->getInt(...)
+      - pattern: $BAG->getDigits(...)
+      - pattern: $BAG->getBoolean(...)
+      - pattern: $BAG->getEnum(...)
+      - patterns:
+          - pattern: $BAG->filter($KEY, $DEFAULT, $FILTER, ...)
+          - metavariable-regex:
+              metavariable: $FILTER
+              regex: '^\\?FILTER_VALIDATE_(INT|FLOAT|BOOL|BOOLEAN)$'
+      # Letters and digits only: no quote, space, slash, dot or bracket.
+      - pattern: $BAG->getAlpha(...)
+      - pattern: $BAG->getAlnum(...)
       - pattern: basename(...)
       - pattern: (int) $X
       - pattern: intval(...)
@@ -754,12 +1204,58 @@ rules:
       - pattern: $REQUEST->getContent()
       - pattern: $REQUEST->query->all(...)
       - pattern: $REQUEST->request->all(...)
-      # $request->get('x'): only when the receiver is a request, not config, a cache or an entity.
+      # InputBag getters that hand out the raw string: getString(), and filter() unless the
+      # filter validates a number or a boolean (the default FILTER_DEFAULT changes nothing).
+      # getInt(), getDigits(), getBoolean() and getEnum() return a number, digits, a boolean or
+      # an enum case, and getAlpha() / getAlnum() only letters and digits (no quote, space,
+      # slash, dot or bracket): not sources. The column-choice, SSRF and HTMX rules add the
+      # last two after this list, as letters can name a column, a host or a function: listing
+      # them here and as sanitizers elsewhere would not work (where an expression is both a
+      # source and a sanitizer, Opengrep and Semgrep disagree). The header bag has neither getter.
+      - pattern: $REQUEST->query->getString(...)
+      - pattern: $REQUEST->request->getString(...)
+      - pattern: $REQUEST->cookies->getString(...)
       - patterns:
-          - pattern: $REQUEST->get(...)
+          - pattern-either:
+              - pattern: $REQUEST->query->filter($KEY)
+              - pattern: $REQUEST->query->filter($KEY, $DEFAULT)
+              - pattern: $REQUEST->request->filter($KEY)
+              - pattern: $REQUEST->request->filter($KEY, $DEFAULT)
+              - pattern: $REQUEST->cookies->filter($KEY)
+              - pattern: $REQUEST->cookies->filter($KEY, $DEFAULT)
+              - patterns:
+                  - pattern-either:
+                      - pattern: $REQUEST->query->filter($KEY, $DEFAULT, $FILTER, ...)
+                      - pattern: $REQUEST->request->filter($KEY, $DEFAULT, $FILTER, ...)
+                      - pattern: $REQUEST->cookies->filter($KEY, $DEFAULT, $FILTER, ...)
+                  - metavariable-regex:
+                      metavariable: $FILTER
+                      regex: '^(?!\\?FILTER_VALIDATE_(INT|FLOAT|BOOL|BOOLEAN)$)'
+      # $request->get('x') (removed in Symfony 8, so Drupal 10/11 code), getPayload() (the body
+      # as a bag, form fields or a JSON object: the bag is the source, its typed getters are
+      # sanitizers) and toArray() (the JSON body): only when the receiver is a request, not
+      # config, a cache, an entity, an event or a message, which have methods of these names.
+      - patterns:
+          - pattern-either:
+              - pattern: $REQUEST->get(...)
+              - pattern: $REQUEST->getPayload()
+              - pattern: $REQUEST->toArray()
           - metavariable-regex:
               metavariable: $REQUEST
               regex: '(?i).*request(\(\))?$'
+      # The raw route parameters (strings from the path, before upcasting). Other route
+      # attributes are not: `node` is an upcast entity, `_route` a route name.
+      - pattern: $REQUEST->attributes->get('_raw_variables')
+      # HTMX request headers (HX-Current-URL, HX-Target, HX-Source, HX-Trigger-Name, ...), which
+      # the client sets: HtmxRequestInfoTrait, used by FormBase. getHtmxPrompt() and
+      # getHtmxTrigger() are Drupal 11 only, getHtmxSource() and getHtmxRequestType() Drupal 12.
+      - pattern: $THIS->getHtmxCurrentUrl()
+      - pattern: $THIS->getHtmxTarget()
+      - pattern: $THIS->getHtmxSource()
+      - pattern: $THIS->getHtmxTrigger()
+      - pattern: $THIS->getHtmxTriggerName()
+      - pattern: $THIS->getHtmxRequestType()
+      - pattern: $THIS->getHtmxPrompt()
       # Only the entries of $_SERVER a client controls (headers, the URI); DOCUMENT_ROOT is not input.
       - patterns:
           - pattern: $_SERVER[$KEY]
@@ -797,6 +1293,20 @@ rules:
           - metavariable-regex:
               metavariable: $CLASS
               regex: '^(\\?([A-Za-z0-9_]+\\)*Entity\\[A-Za-z0-9_]+|Node|NodeType|Media|MediaType|Term|Vocabulary|File|User|Role|Comment|Paragraph|ParagraphsType|BlockContent|MenuLinkContent|Webform|WebformSubmission|Product|ProductVariation|Order|Store|PathAlias|Redirect)$'
+      # Typed getters of a request bag (getPayload() is a source): a number, digits, a boolean,
+      # an enum case.
+      - pattern: $BAG->getInt(...)
+      - pattern: $BAG->getDigits(...)
+      - pattern: $BAG->getBoolean(...)
+      - pattern: $BAG->getEnum(...)
+      - patterns:
+          - pattern: $BAG->filter($KEY, $DEFAULT, $FILTER, ...)
+          - metavariable-regex:
+              metavariable: $FILTER
+              regex: '^\\?FILTER_VALIDATE_(INT|FLOAT|BOOL|BOOLEAN)$'
+      # Letters and digits only: no quote, space, slash, dot or bracket.
+      - pattern: $BAG->getAlpha(...)
+      - pattern: $BAG->getAlnum(...)
       - pattern: (int) $X
       - pattern: intval(...)
       - pattern: Html::escape(...)
@@ -811,3 +1321,245 @@ rules:
               - pattern: $THIS->formatPlural($COUNT, $TEXT, ...)
               - pattern: $THIS->formatPlural($COUNT, $SINGULAR, $TEXT, ...)
           - focus-metavariable: $TEXT
+
+  - id: drupal-htmx-js-from-request
+    languages: [php]
+    mode: taint
+    options:
+      # $map[$tainted_key] reads a value from the map, not the key: do not carry taint through an index.
+      taint_assume_safe_indexes: true
+      # Cross-file taint with `scan.sh --interfile` (Opengrep only); without it the rule runs per file.
+      taint_interfile: true
+    severity: ERROR
+    message: >-
+      User input (a request parameter, an HTMX request header or a submitted form value) reaches
+      an HTMX attribute that htmx runs as JavaScript: the action or the event of `Htmx::on()`
+      (`hx-on:*`; in the array form both the event names and the actions are script), the event
+      filter of `trigger()` (`click[...]`), a `confirm()` message (htmx 4 runs one that starts
+      with `js:`), or the status code of `status()` (part of an attribute name, where a space
+      and `=` add another attribute). HTML escaping does not help: the attribute is escaped
+      already, and `alert(1)` contains nothing to escape. Choose the script from a fixed list,
+      and pass data to it as a JSON-encoded value (`Json::encode()`) or through `vals()`.
+    metadata:
+      category: security
+      asvs: ["V1.2.3"]
+      cwe: ["CWE-79: Improper Neutralization of Input During Web Page Generation"]
+      owasp: ["A03:2021 - Injection"]
+      confidence: MEDIUM
+      triage: >-
+        True positive when the value becomes part of the script or the event specification.
+        False positive when it is only a literal inside the script and encoded for it:
+        `Json::encode()` is recognised; `json_encode()` with default flags is safe only when
+        the code does not put its result inside quotes of its own (a `'` in the value ends a
+        single-quoted string), so it is reported. Html::escape(), Xss::filter() and `t()`
+        placeholders are no sanitizers here: they escape HTML, and the browser decodes the
+        attribute before htmx runs it. The receiver is recognised as an Htmx object by its
+        text (`new Htmx()`, `Htmx::createFromRenderArray()`, a variable or property whose name
+        contains "htmx") or by a variable assigned from one of them in the same function.
+        The array form of on() is not in Drupal 11.5; the `js:` prefix of hx-confirm comes with
+        htmx 4 (Drupal 12), so a confirm() finding on Drupal 11 (htmx 2) is a false positive.
+        For a form value, check the element and how it is read: getValue() and getValues()
+        of a `select`, `radios` or `checkboxes` element are limited to its #options by the
+        Form API (not when the element sets #validated), a text value is not, and
+        getUserInput() is raw input for every element.
+      references:
+        - https://four.htmx.org/reference/attributes/hx-on/
+        - https://four.htmx.org/reference/attributes/hx-trigger/
+        - https://four.htmx.org/reference/attributes/hx-confirm
+    pattern-sources:
+      - pattern: $_GET[...]
+      - pattern: $_POST[...]
+      - pattern: $_REQUEST[...]
+      - pattern: $_COOKIE[...]
+      - pattern: $REQUEST->query->get(...)
+      - pattern: $REQUEST->request->get(...)
+      - pattern: $REQUEST->cookies->get(...)
+      - pattern: $REQUEST->headers->get(...)
+      - pattern: $REQUEST->getContent()
+      - pattern: $REQUEST->query->all(...)
+      - pattern: $REQUEST->request->all(...)
+      # InputBag getters that hand out the raw string: getString(), and filter() unless the
+      # filter validates a number or a boolean (the default FILTER_DEFAULT changes nothing).
+      # getInt(), getDigits(), getBoolean() and getEnum() return a number, digits, a boolean or
+      # an enum case, and getAlpha() / getAlnum() only letters and digits (no quote, space,
+      # slash, dot or bracket): not sources. The column-choice, SSRF and HTMX rules add the
+      # last two after this list, as letters can name a column, a host or a function: listing
+      # them here and as sanitizers elsewhere would not work (where an expression is both a
+      # source and a sanitizer, Opengrep and Semgrep disagree). The header bag has neither getter.
+      - pattern: $REQUEST->query->getString(...)
+      - pattern: $REQUEST->request->getString(...)
+      - pattern: $REQUEST->cookies->getString(...)
+      - patterns:
+          - pattern-either:
+              - pattern: $REQUEST->query->filter($KEY)
+              - pattern: $REQUEST->query->filter($KEY, $DEFAULT)
+              - pattern: $REQUEST->request->filter($KEY)
+              - pattern: $REQUEST->request->filter($KEY, $DEFAULT)
+              - pattern: $REQUEST->cookies->filter($KEY)
+              - pattern: $REQUEST->cookies->filter($KEY, $DEFAULT)
+              - patterns:
+                  - pattern-either:
+                      - pattern: $REQUEST->query->filter($KEY, $DEFAULT, $FILTER, ...)
+                      - pattern: $REQUEST->request->filter($KEY, $DEFAULT, $FILTER, ...)
+                      - pattern: $REQUEST->cookies->filter($KEY, $DEFAULT, $FILTER, ...)
+                  - metavariable-regex:
+                      metavariable: $FILTER
+                      regex: '^(?!\\?FILTER_VALIDATE_(INT|FLOAT|BOOL|BOOLEAN)$)'
+      # $request->get('x') (removed in Symfony 8, so Drupal 10/11 code), getPayload() (the body
+      # as a bag, form fields or a JSON object: the bag is the source, its typed getters are
+      # sanitizers) and toArray() (the JSON body): only when the receiver is a request, not
+      # config, a cache, an entity, an event or a message, which have methods of these names.
+      - patterns:
+          - pattern-either:
+              - pattern: $REQUEST->get(...)
+              - pattern: $REQUEST->getPayload()
+              - pattern: $REQUEST->toArray()
+          - metavariable-regex:
+              metavariable: $REQUEST
+              regex: '(?i).*request(\(\))?$'
+      # The raw route parameters (strings from the path, before upcasting). Other route
+      # attributes are not: `node` is an upcast entity, `_route` a route name.
+      - pattern: $REQUEST->attributes->get('_raw_variables')
+      # HTMX request headers (HX-Current-URL, HX-Target, HX-Source, HX-Trigger-Name, ...), which
+      # the client sets: HtmxRequestInfoTrait, used by FormBase. getHtmxPrompt() and
+      # getHtmxTrigger() are Drupal 11 only, getHtmxSource() and getHtmxRequestType() Drupal 12.
+      - pattern: $THIS->getHtmxCurrentUrl()
+      - pattern: $THIS->getHtmxTarget()
+      - pattern: $THIS->getHtmxSource()
+      - pattern: $THIS->getHtmxTrigger()
+      - pattern: $THIS->getHtmxTriggerName()
+      - pattern: $THIS->getHtmxRequestType()
+      - pattern: $THIS->getHtmxPrompt()
+      # Only the entries of $_SERVER a client controls (headers, the URI); DOCUMENT_ROOT is not input.
+      - patterns:
+          - pattern: $_SERVER[$KEY]
+          - metavariable-regex:
+              metavariable: $KEY
+              regex: '(?i)^[''"](HTTP_.*|REQUEST_URI|QUERY_STRING|PATH_INFO|PHP_SELF|PHP_AUTH_.*)[''"]$'
+      # Form API: what the user submitted in a form. Only when the receiver is a form state, not
+      # a field item, typed data or a config object, which have a getValue() too.
+      - patterns:
+          - pattern-either:
+              - pattern: $FORM_STATE->getValue(...)
+              - pattern: $FORM_STATE->getValues()
+              - pattern: $FORM_STATE->getUserInput()
+          - metavariable-regex:
+              metavariable: $FORM_STATE
+              regex: '(?s)^.*((\$|_|->|[Ss]ub)[Ff]orm_?[Ss]tate|[a-z0-9]FormState)(\(\))?(\s*->\s*cleanValues\(\))?$'
+      # Here too, unlike the other rules: letters and digits are enough to name a JavaScript
+      # function that the script calls.
+      - pattern: $REQUEST->query->getAlpha(...)
+      - pattern: $REQUEST->query->getAlnum(...)
+      - pattern: $REQUEST->request->getAlpha(...)
+      - pattern: $REQUEST->request->getAlnum(...)
+      - pattern: $REQUEST->cookies->getAlpha(...)
+      - pattern: $REQUEST->cookies->getAlnum(...)
+    pattern-sanitizers:
+      # An entity loaded by an id from the input: its fields come from the database, not from
+      # the request (a field a user filled in earlier is stored input, which the pattern rules
+      # such as #markup with a variable still see).
+      # Only an entity storage or an entity class: another ->load() (a template or file loader,
+      # a parser) may hand back the input itself.
+      - patterns:
+          - pattern-either:
+              - pattern: $STORAGE->load(...)
+              - pattern: $STORAGE->loadMultiple(...)
+              - pattern: $STORAGE->loadByProperties(...)
+          - metavariable-regex:
+              metavariable: $STORAGE
+              regex: '(?is).*storage(\(.*\))?$'
+      - patterns:
+          - pattern-either:
+              - pattern: $CLASS::load(...)
+              - pattern: $CLASS::loadMultiple(...)
+          - metavariable-regex:
+              metavariable: $CLASS
+              regex: '^(\\?([A-Za-z0-9_]+\\)*Entity\\[A-Za-z0-9_]+|Node|NodeType|Media|MediaType|Term|Vocabulary|File|User|Role|Comment|Paragraph|ParagraphsType|BlockContent|MenuLinkContent|Webform|WebformSubmission|Product|ProductVariation|Order|Store|PathAlias|Redirect)$'
+      # Typed getters of a request bag (getPayload() is a source): a number, digits, a boolean,
+      # an enum case.
+      - pattern: $BAG->getInt(...)
+      - pattern: $BAG->getDigits(...)
+      - pattern: $BAG->getBoolean(...)
+      - pattern: $BAG->getEnum(...)
+      - patterns:
+          - pattern: $BAG->filter($KEY, $DEFAULT, $FILTER, ...)
+          - metavariable-regex:
+              metavariable: $FILTER
+              regex: '^\\?FILTER_VALIDATE_(INT|FLOAT|BOOL|BOOLEAN)$'
+      - pattern: (int) $X
+      - pattern: intval(...)
+      # A JSON-encoded value is a JavaScript literal; Json::encode() also escapes ' and ", so
+      # the literal stays one inside quotes the code adds. HTML escaping is no sanitizer here.
+      - pattern: Json::encode(...)
+      - pattern: \Drupal\Component\Serialization\Json::encode(...)
+    # The same calls twice: on a receiver recognised by its text, and on a variable assigned
+    # from an Htmx object. on(), trigger(), confirm() and status() are common method names
+    # (event emitters, dialogs, responses), so an unknown receiver is not reported.
+    #   on($event, $action): the action is the handler's code; the event is part of the
+    #     attribute name (Html::escape() keeps spaces and `=`), and in the array form
+    #     (`[$event => $action]`) the keys and values are both written into the script.
+    #   trigger(): the event filter in square brackets (`click[...]`) is evaluated as JavaScript.
+    #   confirm(): htmx 4 runs a message that starts with `js:` or `javascript:`.
+    #   status(): the status code is part of the attribute name (`hx-status:<code>`).
+    # Not sinks: vals(), headers() and config() are JSON-encoded objects (never `js:`); the
+    # selectors of target(), select(), swap(), include() and others are CSS selectors; the
+    # request methods take a Url object.
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $HTMX->on($JS, ...)
+              - pattern: $HTMX->on($EVENT, $JS, ...)
+              - pattern: $HTMX->trigger($JS, ...)
+              - pattern: $HTMX->confirm($JS, ...)
+              - pattern: $HTMX->status($JS, ...)
+          # `(new Htmx())->...`, `Htmx::createFromRenderArray(...)->...`, `$htmx`, `$this->htmx`.
+          - metavariable-regex:
+              metavariable: $HTMX
+              regex: '(?is).*htmx.*'
+          - focus-metavariable: $JS
+      # Written out: a metavariable for any assignment, filtered by a regex, made the rule time
+      # out on large files.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  $VAR = new Htmx(...);
+                  ...
+              - pattern-inside: |
+                  $VAR = new \Drupal\Core\Htmx\Htmx(...);
+                  ...
+              - pattern-inside: |
+                  $VAR = Htmx::createFromRenderArray(...);
+                  ...
+              - pattern-inside: |
+                  $VAR = \Drupal\Core\Htmx\Htmx::createFromRenderArray(...);
+                  ...
+              # Assigned from a chain: `$VAR = (new Htmx())->post($url);`.
+              - pattern-inside: |
+                  $VAR = <... new Htmx(...) ...>;
+                  ...
+              - pattern-inside: |
+                  $VAR = <... new \Drupal\Core\Htmx\Htmx(...) ...>;
+                  ...
+              - pattern-inside: |
+                  $VAR = <... Htmx::createFromRenderArray(...) ...>;
+                  ...
+              - pattern-inside: |
+                  $VAR = <... \Drupal\Core\Htmx\Htmx::createFromRenderArray(...) ...>;
+                  ...
+          - pattern-either:
+              - pattern: $HTMX->on($JS, ...)
+              - pattern: $HTMX->on($EVENT, $JS, ...)
+              - pattern: $HTMX->trigger($JS, ...)
+              - pattern: $HTMX->confirm($JS, ...)
+              - pattern: $HTMX->status($JS, ...)
+          # Called on the variable directly or through a chain.
+          - metavariable-pattern:
+              metavariable: $HTMX
+              patterns:
+                - pattern-either:
+                    - pattern: $VAR
+                    - pattern: $VAR->$METHOD(...)
+                    - pattern: $VAR->$METHOD(...)->$NEXT(...)
+                    - pattern: $VAR->$METHOD(...)->$NEXT(...)->$THIRD(...)
+                    - pattern: $VAR->$METHOD(...)->$NEXT(...)->$THIRD(...)->$FOURTH(...)
+          - focus-metavariable: $JS

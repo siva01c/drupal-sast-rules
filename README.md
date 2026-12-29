@@ -4,8 +4,8 @@ Static-analysis rules for Drupal 10/11 custom code, for [Opengrep](https://githu
 and Semgrep CE (the rule syntax is the same), with ready-to-copy CI jobs for GitHub Actions and
 GitLab CI.
 
-- **37 rules** for custom PHP, `*.routing.yml`, Twig and JavaScript: unsafe queries and output,
-  request input reaching redirects, SQL, file paths and HTTP requests, missing CSRF and access
+- **38 rules** for custom PHP, `*.routing.yml`, Twig and JavaScript: unsafe queries and output,
+  request input reaching redirects, SQL, file paths, HTTP requests and HTMX scripts, missing CSRF and access
   checks on routes, upload validators that allow every extension, weak randomness for secrets,
   disabled protections (the form token included) and information disclosure, DOM XSS from the
   URL, `drupalSettings` and AJAX responses in behaviors. Catalog with the reason, triage hints
@@ -123,7 +123,7 @@ that fails because of non-ASCII text usually needs no entry: see [Limits](#limit
 | --- | --- | --- |
 | `rules/drupal-php.yml` | PHP | SQL built by concatenation, `#markup` and `Markup::create()` with variables, superglobals (`$_SERVER` included), static `\Drupal::` calls in DI classes, debug output |
 | `rules/drupal-php-hardening.yml` | PHP | `accessCheck(FALSE)`, `unserialize()` without `allowed_classes`, exception messages in responses and messenger output, `t()` with built strings, disabled TLS verification, `#token` set to FALSE on a form, shell commands and `eval()` with variables, `inline_template` from a variable, upload validators that allow every extension, weak randomness (`mt_rand()`, `uniqid()`, ...) for tokens and passwords, HTTP requests to variable URLs and access checkers that always allow (audit) |
-| `rules/drupal-php-taint.yml` | PHP, taint | request input and submitted form values to `TrustedRedirectResponse`, raw SQL (`having()` included), the operator of `condition()` / `havingCondition()` / `conditionAggregate()` and the function of aggregate entity queries, HTTP request URLs, `#markup` / `#prefix` / `#suffix` / `#children`, the text of `t()`, file paths; the field of `condition()`, `havingCondition()`, `conditionAggregate()`, `aggregate()` and the sort field of `orderBy()`, `sort()`, `sortAggregate()` (audit) |
+| `rules/drupal-php-taint.yml` | PHP, taint | request input, HTMX request headers and submitted form values to `TrustedRedirectResponse`, raw SQL (`having()`, join conditions and update `expression()` included), the operator of `condition()` / `havingCondition()` / `conditionAggregate()` and the function of aggregate entity queries, HTTP request URLs, `#markup` / `#prefix` / `#suffix` / `#children`, the text of `t()`, file paths, the HTMX attributes that run as JavaScript (`Htmx::on()`, `trigger()` filters, `confirm()`); the field of `condition()`, `havingCondition()`, `conditionAggregate()`, `aggregate()`, `isNull()`, `exists()` and their variants, the sort field of `orderBy()`, `sort()`, `sortAggregate()` and the columns of `fields()` / `addField()` (audit) |
 | `rules/drupal-routing.yml` | `*.routing.yml` | route without an access requirement, POST/PUT/PATCH/DELETE without CSRF requirement, `_access: 'TRUE'` on `/admin` paths and on state-changing methods |
 | `rules/drupal-twig.yml` | Twig | the `raw` filter, `{% autoescape false %}` |
 | `rules/drupal-js.yml` | JavaScript, taint | the URL, `window.name` and postMessage data (ERROR) or `drupalSettings`, a behavior's `settings` and AJAX responses (WARNING) written as HTML (`innerHTML`, jQuery `.html()` / `.append()` / `$('<...>')`, `Drupal.announce()`, `Drupal.Message#add()`); `eval()`, `new Function()` and string timers; `Drupal.t()` with text that is not a quoted string |
@@ -170,8 +170,8 @@ to parse, and Opengrep and Semgrep reported the same findings.
 The taint rules follow input inside one function. `scripts/scan.sh --interfile` also follows it
 across methods and files: request input read in a controller and passed to a service is
 followed into the service method, and a raw SQL query there is reported (at the query, with the
-controller's line as the source). It runs Opengrep with `--enable-interfile`; the six taint rules
-carry `options.taint_interfile: true`, which takes effect only with that flag.
+controller's line as the source). It runs Opengrep with `--enable-interfile`; seven of the eight
+taint rules (all but the column-choice audit rule) carry `options.taint_interfile: true`, which takes effect only with that flag.
 `--interfile-depth N` (or `INTERFILE_DEPTH`) sets how long a chain of calls is followed
 (Opengrep's default is 3, `-1` removes the limit).
 
@@ -269,14 +269,33 @@ Things that cost time here:
 - The Twig rules are regular expressions, not a parser: they match the text wherever it stands, so
   a tag or filter inside a Twig comment or written as literal text (in a string or a
   `{% verbatim %}` block) is reported too, although it switches no escaping off.
-- The taint rules know request input by how it is read (`$request->query->get()`,
-  `$request->get()`, `$_GET`, client-controlled entries of `$_SERVER`, `$form_state->getValue()`,
-  `getValues()` and `getUserInput()`, ...). A form state is recognised by its variable or property
+- The taint rules know request input by how it is read (`$request->query->get()`, `getString()`
+  and `filter()` of the query, body and cookie bags, `$request->get()` (Drupal 10/11),
+  `getPayload()` and `toArray()` of a request, the raw route parameters
+  (`$request->attributes->get('_raw_variables')`), the HTMX headers of `HtmxRequestInfoTrait`
+  (`$this->getHtmxTarget()`, ...), `$_GET`, client-controlled entries of `$_SERVER`,
+  `$form_state->getValue()`, `getValues()` and `getUserInput()`, ...). `getInt()`, `getDigits()`,
+  `getBoolean()`, `getEnum()` and a validating `filter()` (`FILTER_VALIDATE_INT`, ...) are not
+  input; `getAlpha()` and `getAlnum()` (letters and digits only) are input only for the
+  column-choice, SSRF and HTMX rules, where letters can name a column, a host or a function. A payload kept in a variable (`$payload = $request->getPayload()`) is
+  followed; a bag kept in one (`$query = $request->query`) is not. A form state is recognised by its variable or property
   name (`$form_state`, `$formState`, `$this->formState`, `$subform_state`, also through
   `cleanValues()` and `getCompleteFormState()`): under another name its values are not
   followed. A controller argument
   filled from a route parameter (`/item/{slug}`) is input too, but nothing in the code marks
-  it; the pattern rules (concatenated SQL, `#markup` with a variable) still see it.
+  it, and neither does `$request->attributes->get('slug')`, which is an upcast entity for
+  `{node}`; the pattern rules (concatenated SQL, `#markup` with a variable) still see it.
+- With `--engine semgrep`, a flow through `"${var}"` string interpolation is lost in any file
+  that also contains an upper-case `TRUE` / `FALSE` or a `match` expression, which most
+  Drupal files do: `"... WHERE a = '${term}'"` in `query()` is then not reported, without an
+  error. Opengrep is not affected, and `"{$var}"` and `"$var"` are followed on both engines
+  (`"${var}"` is deprecated since PHP 8.2). Scan with Opengrep (the CI default) or write
+  `{$var}`.
+- The HTMX rule recognises an `Htmx` object by the receiver's text (`new Htmx()`,
+  `Htmx::createFromRenderArray()`, a name containing `htmx`) or a variable assigned from one in
+  the same function; an `Htmx` object passed in under another name is not checked. A script
+  string in a render array's `#attributes` (`'data-hx-on:click' => $value`) or in a Twig
+  template is not covered.
 - The JavaScript taint rules follow a value inside one function and the callbacks written in
   it. A value stored on an object in one behavior and read in another, or passed through a
   helper defined elsewhere, is not followed. jQuery's `.append()`, `.prepend()`, `.after()`,

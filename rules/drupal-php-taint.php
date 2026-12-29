@@ -9,9 +9,13 @@
 // "${term}" line below (see README, "Things that cost time here"). Fixtures with them:
 // drupal-php-taint.php8.php.
 
+use Drupal\Component\Serialization\Json;
 use Drupal\Component\Utility\Html;
 use Drupal\Component\Utility\Xss;
+use Drupal\Core\Database\Query\Condition;
+use Drupal\Core\Form\FormBase;
 use Drupal\Core\Form\FormStateInterface;
+use Drupal\Core\Htmx\Htmx;
 use Drupal\Core\Routing\TrustedRedirectResponse;
 use Symfony\Component\HttpFoundation\Request;
 
@@ -185,6 +189,8 @@ class TaintFixture {
     $this->entityTypeManager->getStorage('node')->getAggregateQuery()->groupBy('uid')->sortAggregate('nid', $request->query->get('fn'), 'DESC')->execute();
     // ruleid: drupal-sqli-from-request
     $this->entityTypeManager->getStorage('node')->getAggregateQuery()->groupBy('uid')->existsAggregate('nid', $request->query->get('fn'))->execute();
+    // ruleid: drupal-sqli-from-request
+    $this->entityTypeManager->getStorage('node')->getAggregateQuery()->groupBy('uid')->notExistsAggregate('nid', $request->query->get('fn'))->execute();
     // ok: drupal-sqli-from-request, drupal-query-identifier-from-request
     $this->entityTypeManager->getStorage('node')->getAggregateQuery()->groupBy('uid')->conditionAggregate('nid', 'COUNT', $request->query->get('min'), '>')->execute();
     // ok: drupal-sqli-from-request, drupal-query-identifier-from-request
@@ -423,6 +429,290 @@ class TaintFormFixture {
     $a = ['#markup' => $item->getValue()['value']];
     // ok: drupal-xss-markup-from-request
     $b = ['#markup' => $this->state->getValues()];
+  }
+
+}
+
+// Query parts that take raw SQL besides query() and where(): join conditions, the join type and
+// the value expression of an update or merge query.
+class TaintRawSqlFixture {
+
+  public function joins(Request $request) {
+    $id = $request->query->get('id');
+    // ruleid: drupal-sqli-from-request
+    $this->database->select('node_field_data', 'n')->leftJoin('users_field_data', 'u', 'u.uid = n.uid AND u.name = ' . $id);
+    $query = $this->database->select('node_field_data', 'n');
+    // ruleid: drupal-sqli-from-request
+    $query->join('users_field_data', 'u', "u.uid = n.uid AND u.status = $id");
+    // ruleid: drupal-sqli-from-request
+    $query->innerJoin('taxonomy_index', 't', 't.nid = n.nid AND t.tid = ' . $request->request->get('tid'));
+    // ruleid: drupal-sqli-from-request
+    $query->addJoin('LEFT OUTER', 'users_field_data', 'u', 'u.uid = ' . $id);
+    // ruleid: drupal-sqli-from-request
+    $query->addJoin($request->query->get('type'), 'users_field_data', 'u', 'u.uid = n.uid');
+    // The type is raw SQL whatever the condition is, a condition object included.
+    // ruleid: drupal-sqli-from-request
+    $query->addJoin($request->query->get('type'), 'users_field_data', 'u', $this->database->condition('AND')->where('u.uid = n.uid'));
+    // ruleid: drupal-sqli-from-request
+    $query->addJoin($id, 'users_field_data', 'u', new Condition('AND'));
+    // The value as a placeholder argument.
+    // ok: drupal-sqli-from-request
+    $query->leftJoin('users_field_data', 'u', 'u.uid = n.uid AND u.name = :name', [':name' => $id]);
+    // ok: drupal-sqli-from-request
+    $query->leftJoin('users_field_data', 'u', 'u.uid = n.uid AND u.uid = ' . (int) $id);
+    // A condition object compiles its values as placeholders.
+    // ok: drupal-sqli-from-request
+    $query->leftJoin('users_field_data', 'u', $this->database->condition('AND')->where('u.uid = n.uid')->condition('u.name', $id));
+    $on = $this->database->condition('AND')->where('u.uid = n.uid')->condition('u.name', $id);
+    // ok: drupal-sqli-from-request
+    $query->leftJoin('users_field_data', 'u', $on);
+    $on2 = (new Condition('AND'))->condition('u.status', $id);
+    // ok: drupal-sqli-from-request
+    $query->addJoin('INNER', 'users_field_data', 'u', $on2);
+    // ok: drupal-sqli-from-request
+    $query->leftJoin('users_field_data', 'u', $query->orConditionGroup()->condition('u.name', $id));
+    $on3 = $query->andConditionGroup()->condition('u.name', $id);
+    // ok: drupal-sqli-from-request
+    $query->addJoin('INNER', 'users_field_data', 'u', $on3);
+  }
+
+  public function expressions(Request $request) {
+    $step = $request->query->get('step');
+    // ruleid: drupal-sqli-from-request
+    $this->database->update('counter')->expression('total', 'total + ' . $step)->execute();
+    // ruleid: drupal-sqli-from-request
+    $this->database->merge('counter')->key('name', 'hits')->fields(['total' => 1])->expression('total', "total + $step")->execute();
+    // ok: drupal-sqli-from-request
+    $this->database->update('counter')->expression('total', 'total + :step', [':step' => $step])->execute();
+    // ok: drupal-sqli-from-request
+    $this->database->update('counter')->fields(['total' => $step])->execute();
+  }
+
+}
+
+// Selected columns and the other field arguments of a query: escaped by core, but the caller
+// chooses the column.
+class TaintQueryColumnFixture {
+
+  public function columns(Request $request) {
+    $column = $request->query->get('column');
+    // ruleid: drupal-query-identifier-from-request
+    $this->database->select('users_field_data', 'u')->fields('u', ['uid', $column])->execute();
+    // ruleid: drupal-query-identifier-from-request
+    $this->database->select('users_field_data', 'u')->fields('u', $request->query->all('columns'))->execute();
+    $query = $this->database->select('users_field_data', 'u');
+    // ruleid: drupal-query-identifier-from-request
+    $query->addField('u', $column, 'value');
+    // ruleid: drupal-query-identifier-from-request
+    $query->isNull($column);
+    // ruleid: drupal-query-identifier-from-request
+    $query->isNotNull($request->query->get('column'));
+    // ruleid: drupal-query-identifier-from-request
+    $this->entityTypeManager->getStorage('user')->getQuery()->accessCheck(true)->exists($column)->execute();
+    // ruleid: drupal-query-identifier-from-request
+    $this->entityTypeManager->getStorage('user')->getQuery()->accessCheck(true)->notExists($column, 'en')->execute();
+    $entity_query = $this->entityTypeManager->getStorage('user')->getQuery();
+    // ruleid: drupal-query-identifier-from-request
+    $entity_query->exists($column);
+    // ruleid: drupal-query-identifier-from-request
+    $this->entityTypeManager->getStorage('node')->getAggregateQuery()->groupBy('uid')->existsAggregate($column, 'COUNT')->execute();
+    // ruleid: drupal-query-identifier-from-request
+    $this->entityTypeManager->getStorage('node')->getAggregateQuery()->groupBy('uid')->notExistsAggregate($column, 'COUNT')->execute();
+    // Insert, update and merge queries take values in fields(), not a table alias.
+    // ok: drupal-query-identifier-from-request
+    $this->database->insert('log')->fields(['message' => $column])->execute();
+    // ok: drupal-query-identifier-from-request
+    $this->database->insert('log')->fields(['type', 'message'], ['search', $column])->execute();
+    // ok: drupal-query-identifier-from-request
+    $this->database->update('log')->fields(['message' => $column])->execute();
+    // A database subquery built with an input value, and exists() of other objects.
+    $subquery = $this->database->select('node_field_data', 'n')->fields('n', ['uid'])->condition('n.title', $column);
+    // ok: drupal-query-identifier-from-request
+    $query->exists($subquery);
+    // ok: drupal-query-identifier-from-request
+    $query->notExists($this->database->select('node_field_data', 'n')->fields('n', ['uid'])->condition('n.title', $column));
+    // ok: drupal-query-identifier-from-request
+    $this->filesystem->exists($column);
+    // ok: drupal-query-identifier-from-request
+    $this->configStorage->exists($request->query->get('name'));
+  }
+
+}
+
+// Request accessors of Symfony 6.3+ (and the only ones on Symfony 8 / Drupal 12): the InputBag
+// getters, getPayload(), toArray() and the raw route parameters.
+class TaintSymfonyRequestFixture {
+
+  public function bags(Request $request) {
+    // ruleid: drupal-sqli-from-request
+    $this->database->query("SELECT 1 FROM {t} WHERE a = '" . $request->query->getString('a') . "'");
+    // ruleid: drupal-xss-markup-from-request
+    $a = ['#markup' => $request->request->getString('title')];
+    // ruleid: drupal-path-traversal-from-request
+    readfile('/var/data/' . $request->cookies->getString('file'));
+    // ruleid: drupal-sqli-from-request
+    $this->database->query("SELECT 1 FROM {t} WHERE a = '" . $request->query->filter('a') . "'");
+    // ruleid: drupal-sqli-from-request
+    $this->database->query("SELECT 1 FROM {t} WHERE a = '" . $request->query->filter('a', '', FILTER_DEFAULT) . "'");
+    // A validated e-mail address or URL is still a string chosen by the client.
+    // ruleid: drupal-sqli-from-request
+    $this->database->query("SELECT 1 FROM {t} WHERE a = '" . $request->request->filter('mail', null, FILTER_VALIDATE_EMAIL) . "'");
+    // ok: drupal-sqli-from-request
+    $this->database->query('SELECT 1 FROM {t} WHERE a = ' . $request->query->filter('a', 0, FILTER_VALIDATE_INT));
+    // ok: drupal-sqli-from-request
+    $this->database->query('SELECT 1 FROM {t} WHERE a = ' . $request->query->filter('a', 0, \FILTER_VALIDATE_INT, \FILTER_NULL_ON_FAILURE));
+    // ok: drupal-sqli-from-request
+    $this->database->query('SELECT 1 FROM {t} WHERE a = ' . $request->query->getInt('a'));
+    // ok: drupal-sqli-from-request
+    $this->database->query('SELECT 1 FROM {t} WHERE a = ' . $request->query->getDigits('a'));
+    // ok: drupal-xss-markup-from-request
+    $b = ['#markup' => $request->query->getBoolean('a') ? 'yes' : 'no'];
+    // ok: drupal-path-traversal-from-request
+    readfile('/var/data/' . $request->query->getAlnum('file') . '.txt');
+    // ok: drupal-sqli-from-request
+    $this->database->query("SELECT 1 FROM {t} WHERE a = '" . $request->query->getAlpha('a') . "'");
+    // Letters are enough to name a column.
+    // ruleid: drupal-query-identifier-from-request
+    $this->database->select('users_field_data', 'u')->orderBy($request->query->getAlpha('sort'))->execute();
+    // ruleid: drupal-query-identifier-from-request
+    $this->database->select('users_field_data', 'u')->fields('u', [$request->query->getAlnum('column')])->execute();
+    // ok: drupal-query-identifier-from-request
+    $this->database->select('users_field_data', 'u')->orderBy('name', $request->query->getAlpha('dir'))->execute();
+    // ... and a host (`localhost`, an internal service name).
+    // ruleid: drupal-ssrf-from-request
+    $this->httpClient->request('GET', 'http://' . $request->query->getAlnum('service') . '/status');
+    // ok: drupal-ssrf-from-request
+    $this->httpClient->request('GET', 'https://api.example.com/items/' . $request->query->getDigits('id'));
+  }
+
+  public function payload(Request $request) {
+    // ruleid: drupal-sqli-from-request
+    $this->database->query("SELECT 1 FROM {t} WHERE a = '" . $request->getPayload()->get('a') . "'");
+    $payload = $request->getPayload();
+    // ruleid: drupal-ssrf-from-request
+    $this->httpClient->request('GET', $payload->getString('url'));
+    // ruleid: drupal-sqli-from-request
+    $this->database->query("SELECT 1 FROM {t} WHERE a = '" . $payload->all()['a'] . "'");
+    // ok: drupal-sqli-from-request
+    $this->database->query('SELECT 1 FROM {t} WHERE a = ' . $payload->getInt('a'));
+    // ok: drupal-xss-markup-from-request
+    $a = ['#markup' => $request->getPayload()->getAlnum('a')];
+    // ruleid: drupal-query-identifier-from-request
+    $this->database->select('users_field_data', 'u')->orderBy($payload->getAlpha('sort'))->execute();
+    $json = $request->toArray();
+    // ruleid: drupal-open-redirect-from-request
+    return new TrustedRedirectResponse($json['destination']);
+  }
+
+  // getPayload() and toArray() of other objects are not request input.
+  public function lookalikes($event, $entity, $message) {
+    // ok: drupal-sqli-from-request
+    $this->database->query("SELECT 1 FROM {t} WHERE a = '" . $event->getPayload()->get('a') . "'");
+    // ok: drupal-xss-markup-from-request
+    $a = ['#markup' => $entity->toArray()['title']];
+    // ok: drupal-ssrf-from-request
+    $this->httpClient->request('GET', $message->getPayload()['url']);
+  }
+
+  // The raw route parameters are strings from the path; the other route attributes are not.
+  public function routeAttributes(Request $request) {
+    // ruleid: drupal-path-traversal-from-request
+    readfile('/var/data/' . $request->attributes->get('_raw_variables')->get('file'));
+    $raw = $request->attributes->get('_raw_variables');
+    // ruleid: drupal-sqli-from-request
+    $this->database->query("SELECT 1 FROM {t} WHERE a = '" . $raw->get('slug') . "'");
+    // ok: drupal-sqli-from-request
+    $this->database->query("SELECT 1 FROM {t} WHERE a = '" . $request->attributes->get('_route') . "'");
+    // ok: drupal-xss-markup-from-request
+    $a = ['#markup' => $request->attributes->get('node')->label()];
+  }
+
+}
+
+// HTMX: the request headers that HtmxRequestInfoTrait reads are input, and the Htmx attributes
+// that htmx runs as JavaScript are sinks.
+class TaintHtmxForm extends FormBase {
+
+  public function buildForm(array $form, FormStateInterface $form_state) {
+    $target = $this->getHtmxTarget();
+    // ruleid: drupal-xss-markup-from-request
+    $form['a'] = ['#markup' => '<div id="' . $target . '">'];
+    // ruleid: drupal-sqli-from-request
+    $this->database->query("SELECT 1 FROM {t} WHERE a = '" . $this->getHtmxTriggerName() . "'");
+    // ruleid: drupal-open-redirect-from-request
+    $form_state->setResponse(new TrustedRedirectResponse($this->getHtmxCurrentUrl()));
+    // ruleid: drupal-path-traversal-from-request
+    readfile('/var/data/' . $this->getHtmxSource());
+    // ruleid: drupal-translation-string-from-request
+    $form['b'] = ['#plain_text' => $this->t($this->getHtmxRequestType())];
+    // Drupal 11: the text a user typed into an hx-prompt dialog, and the trigger's id.
+    // ruleid: drupal-xss-markup-from-request
+    $form['d'] = ['#markup' => $this->getHtmxPrompt() . ' (' . $this->getHtmxTrigger() . ')'];
+    // ok: drupal-xss-markup-from-request
+    $form['c'] = ['#markup' => $this->isHtmxRequest() ? 'partial' : 'full'];
+    return $form;
+  }
+
+  public function htmxSinks(array &$form, Request $request, FormStateInterface $form_state) {
+    $code = $request->query->get('code');
+    // ruleid: drupal-htmx-js-from-request
+    (new Htmx())->on('click', $code)->applyTo($form['a']);
+    // ruleid: drupal-htmx-js-from-request
+    (new Htmx())->post($this->url)->on('::after-request', 'refresh(' . $form_state->getValue('id') . ')')->applyTo($form['b']);
+    // The array form: event names and actions are both script.
+    // ruleid: drupal-htmx-js-from-request
+    (new Htmx())->on(['click' => $code])->applyTo($form['c']);
+    // ruleid: drupal-htmx-js-from-request
+    (new Htmx())->on([$this->getHtmxTarget() => 'refresh()'])->applyTo($form['d']);
+    // The event is part of the attribute name: `click onmouseover=alert(1) x` adds an attribute.
+    // ruleid: drupal-htmx-js-from-request
+    (new Htmx())->on($request->query->get('event'), 'refresh()')->applyTo($form['e']);
+    // ruleid: drupal-htmx-js-from-request
+    $this->htmx->trigger('click[' . $code . ']');
+    // ruleid: drupal-htmx-js-from-request
+    (new \Drupal\Core\Htmx\Htmx())->confirm($code)->applyTo($form['f']);
+    // ruleid: drupal-htmx-js-from-request
+    Htmx::createFromRenderArray($form['g'])->status($code, 'swap:innerHTML')->applyTo($form['g']);
+    $hx = new Htmx();
+    // ruleid: drupal-htmx-js-from-request
+    $hx->on('click', $code);
+    // ruleid: drupal-htmx-js-from-request
+    $hx->get($this->url)->target('#result')->on('click', $code);
+    $from_array = Htmx::createFromRenderArray($form['o']);
+    // ruleid: drupal-htmx-js-from-request
+    $from_array->on('click', $code)->applyTo($form['o']);
+    // Assigned from a chain, and a longer chain on the variable.
+    $builder = (new Htmx())->post($this->url);
+    // ruleid: drupal-htmx-js-from-request
+    $builder->on('click', $code);
+    // ruleid: drupal-htmx-js-from-request
+    $builder->get($this->url)->target('#result')->swap('outerHTML')->on('click', $code);
+    // HTML escaping, t() placeholders included, does not make a script safe.
+    // ruleid: drupal-htmx-js-from-request
+    (new Htmx())->on('click', 'show(' . Html::escape($code) . ')')->applyTo($form['h']);
+    // ruleid: drupal-htmx-js-from-request
+    (new Htmx())->on('click', $this->t('show(@code)', ['@code' => $code]))->applyTo($form['i']);
+    // Letters are enough to call another global function.
+    // ruleid: drupal-htmx-js-from-request
+    (new Htmx())->on('click', $request->query->getAlpha('callback') . '()')->applyTo($form['n']);
+    // A JSON-encoded literal, a number and a fixed script are safe.
+    // ok: drupal-htmx-js-from-request
+    (new Htmx())->on('click', 'show(' . Json::encode($code) . ')')->applyTo($form['j']);
+    // ok: drupal-htmx-js-from-request
+    (new Htmx())->on('click', 'select(' . (int) $code . ')')->applyTo($form['k']);
+    // ok: drupal-htmx-js-from-request
+    (new Htmx())->on('click', 'refresh()')->vals(['code' => $code])->applyTo($form['l']);
+    // Not executable: CSS selectors and JSON-encoded values.
+    // ok: drupal-htmx-js-from-request
+    (new Htmx())->target($code)->select($code)->applyTo($form['m']);
+    // on(), trigger() and confirm() of other objects.
+    // ok: drupal-htmx-js-from-request
+    $this->emitter->on('click', $code);
+    // ok: drupal-htmx-js-from-request
+    $this->eventDispatcher->trigger($code);
+    $dialog = new ConfirmDialog();
+    // ok: drupal-htmx-js-from-request
+    $dialog->confirm($code);
   }
 
 }
