@@ -633,8 +633,31 @@ class RedirectNumericHostFixture {
     $r = sprintf('https://%d@%d/', (int) $request->query->get('uid'), (int) $request->query->get('ip'));
     // ruleid: drupal-open-redirect-numeric-host
     $s = 'https://' . $request->query->getAlnum('u') . '@' . $request->query->getAlnum('h');
-    // ok: drupal-open-redirect-numeric-host
+    // A `%s`, a filter() value or a variable before the `@` can hold `evil.com/`, which ends
+    // the host there: still reported.
+    // ruleid: drupal-open-redirect-numeric-host
     $t = sprintf('ftp://%d:%s@files.example.com/', (int) $request->query->get('uid'), $pass);
+    // ruleid: drupal-open-redirect-numeric-host
+    $u = sprintf('https://%s@cdn.example.com/', $request->query->filter('u'));
+    // ruleid: drupal-open-redirect-numeric-host
+    $v = sprintf('https://%d%s@cdn.example.com/', (int) $request->query->get('ip'), $path);
+    // ruleid: drupal-open-redirect-numeric-host
+    $w = 'https://' . $request->query->filter('u') . '@files.example.com/';
+    $uid = (int) $request->query->get('uid');
+    // ruleid: drupal-open-redirect-numeric-host
+    $x = 'ftp://' . $uid . '@files.example.com/';
+    // ruleid: drupal-open-redirect-numeric-host
+    $y = 'https://' . (int) $request->query->get('uid') . '@' . (int) $request->query->get('ip');
+    // A numeric user name with the host in the next literal or with a quote in the password.
+    // ok: drupal-open-redirect-numeric-host
+    $z = sprintf('ftp://%d@', (int) $request->query->get('uid')) . 'files.example.com';
+    // ok: drupal-open-redirect-numeric-host
+    $aa = sprintf("ftp://%d:it's@files.example.com/", (int) $request->query->get('uid'));
+    // ok: drupal-open-redirect-numeric-host
+    $ab = 'ftp://' . $request->query->getInt('uid') . '@files.example.com/';
+    // An e-mail address after a URL in a sentence: no host.
+    // ok: drupal-open-redirect-numeric-host
+    $ac = 'See https://example.com or mail user@' . (int) $request->query->get('n');
   }
 
 }

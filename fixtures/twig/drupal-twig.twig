@@ -63,6 +63,8 @@
   {% verbatim %}<script type="text/x-handlebars">{{#if x}}{% endverbatim %}
   <p>{{ user_label|t }}</p> {# BAD: drupal-twig-translate-variable #}
   {% verbatim %}{{/if}}</script>{% endverbatim %}
+  <p>{{ '{#' }}</p>
+  <p>{{ node.label|t }}</p> {# BAD: drupal-twig-translate-variable #}
   <p>{{ 'Read more'|t }}</p>
   <p>{{ "Hello @name"|t({'@name': name}) }}</p>
   <p>{{ 'Hello' | trans }}</p>

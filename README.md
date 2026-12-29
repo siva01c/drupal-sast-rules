@@ -288,7 +288,7 @@ Things that cost time here:
   a tag or filter inside a Twig comment or written as literal text (in a string or a
   `{% verbatim %}` block) is reported too, although it has no effect there. The exceptions: the `t` /
   `trans` rule skips `{# ... #}` comments (a `{#` inside a string or a `{% verbatim %}` block still
-  opens one for it, except `{{#`), and the debug rule a call after `{#` on the same line. The `t` rule looks only at the text before the filter: a variable that holds a fixed string
+  opens one for it, except `{{#` and a `{#` right after a quote), and the debug rule a call after `{#` on the same line. The `t` rule looks only at the text before the filter: a variable that holds a fixed string
   is reported, and so is a literal in parentheses or after another filter (`('Hi')|t`,
   `'Hi'|upper|t`); a double-quoted string that interpolates (`"Hi #{name}"|t`) is reported too,
   unless the interpolation holds a double quote. The debug rule sees a call inside `{{ ... }}` or `{% ... %}` on one line,
