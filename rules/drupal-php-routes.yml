@@ -21,8 +21,8 @@
 # What one rule sees: a single attribute. On a controller, the attribute on the class is not a
 # route; it gives every method route of the class a path prefix and default requirements,
 # options and methods. The rules read it only to drop a finding: an access requirement, a CSRF
-# requirement or `_auth` there counts for the methods (a regular expression over the class,
-# whose braces must balance). A path prefix, `methods:` or `_access: 'TRUE'` on the class
+# requirement or an `_auth` without `cookie` there counts for the methods (a regular expression
+# over the class, whose braces must balance). A path prefix, `methods:` or `_access: 'TRUE'` on the class
 # attribute is not combined with a method's to raise a finding. On a form class, each Route
 # attribute on the class is a route of that form (Drupal reads no route attributes from the
 # methods of a form).
@@ -92,7 +92,31 @@ rules:
       # The same requirement on the class's Route attribute applies to every method route.
       - pattern-not-inside:
           patterns:
-            - pattern-regex: '(?s)#\[\s*\\?(?:\w+\\)*(?:[A-Z]\w*)?Route(?:Attribute)?\s*\((?:(?!\)\s*(?:,\s*\\?[A-Za-z_][\w\\]*\s*(?:\([^;()\[\]]*\))?\s*)*,?\s*\]|;|\bfunction\b).)*?requirements\s*:\s*\[(?:[^\];]*?,)?\s*[''"]_(?:permission|role|user_is_logged_in|access|access_\w+|\w+_access|\w+_permission)[''"]\s*=>(?:(?!\)\s*(?:,\s*\\?[A-Za-z_][\w\\]*\s*(?:\([^;()\[\]]*\))?\s*)*,?\s*\]|;|\bfunction\b).)*\)\s*(?:,\s*\\?[A-Za-z_][\w\\]*\s*(?:\([^;()\[\]]*\))?\s*)*,?\s*\]\s*(?:#\[[^\[\]]*(?:\[[^\[\]]*\][^\[\]]*)*\]\s*)*(?:(?:final|abstract|readonly)\s+)*class\s+\w+[^{]*(\{(?:[^{}]++|(?1))*\})'
+            # The class-attribute regex of the three rules differs only in the keys after HEAD.
+            # `\K` starts the matched range at the class body, so it never covers the class's
+            # own attributes (each of them is a route on a form or invokable class).
+            - pattern-regex: |-
+                (?sx)
+                (?(DEFINE)
+                  (?<str> '(?:[^'\\]|\\.)*+' | "(?:[^"\\]|\\.)*+" )
+                  (?<com> //[^\n]*+ | \#(?!\[)[^\n]*+ | /\*(?:[^*]|\*(?!/))*+\*/ )
+                  (?<ws> (?:\s++|(?&com))*+ )
+                  (?<nest> \[(?:(?&str)|(?&com)|(?&nest)|[^\[\]'"#/]|/(?![/*]))*+\] )
+                  (?<paren> \((?:(?&str)|(?&com)|(?&paren)|[^()'"#/]|/(?![/*]))*+\) )
+                  (?<other> \\?[A-Za-z_][\w\\]*+(?&ws)(?:(?&paren)(?&ws))?+ )
+                  (?<end> \)(?&ws)(?:,(?&ws)(?&other))*+(?:,(?&ws))?+\] )
+                  (?<atom> (?&str)|(?&com)|(?!(?&end)|;|\bfunction\b)[^'"#/]|/(?![/*]) )
+                  (?<item> (?&str)|(?&com)|(?&nest)|[^\[\]'"#/]|/(?![/*]) )
+                  (?<arg> (?:(?&str)|(?&com)|(?&nest)|(?&paren)|[^,()\[\]'"#/]|/(?![/*]))*+ )
+                )
+                \#\[(?&ws)(?:(?&other),(?&ws))*?\\?(?:\w+\\)*(?:[A-Z]\w*)?Route(?:Attribute)?\s*\(
+                (?:
+                  (?&atom)*?requirements\s*:\s*\[(?:(?&item)*?,)?(?&ws)['"]_(?:permission|role|user_is_logged_in|access|access_\w+|\w+_access|\w+_permission)['"]\s*=>
+                | (?&ws)(?&arg),(?&arg),(?&ws)\[(?:(?&item)*?,)?(?&ws)['"]_(?:permission|role|user_is_logged_in|access|access_\w+|\w+_access|\w+_permission)['"]\s*=>
+                )
+                (?&atom)*(?&end)
+                (?:(?&ws)\#(?&nest))*+(?&ws)(?:(?:final|abstract|readonly)\s++)*+
+                class\s+\w+[^{]*\K(?<body>\{(?:[^{}]++|(?&body))*\})
 
   - id: drupal-route-state-changing-without-csrf-attribute
     languages: [php]
@@ -114,8 +138,9 @@ rules:
         impact when the session cookie is SameSite=Lax (Drupal's default setting
         `cookie_samesite`), which already blocks most cross-site POSTs, but it is still a
         missing control. False positive when the route is only used with token or key
-        authentication (`options: ['_auth' => [...]]`, on the attribute or on the class's Route
-        attribute, is excluded), or when the controller checks the token itself. Not reported:
+        authentication (`options: ['_auth' => [...]]` on the attribute is excluded, and so is one
+        on the class's Route attribute unless it lists `cookie`), or when the controller checks
+        the token itself. Not reported:
         attributes on a form class (each is a `_form` route, and the form API adds and checks
         the form token for a logged-in user), attributes without `methods:` (they accept every
         method) and methods set only on the class's Route attribute; review controllers that
@@ -161,7 +186,29 @@ rules:
       # A CSRF requirement or `_auth` on the class's Route attribute applies to every method route.
       - pattern-not-inside:
           patterns:
-            - pattern-regex: '(?s)#\[\s*\\?(?:\w+\\)*(?:[A-Z]\w*)?Route(?:Attribute)?\s*\((?:(?!\)\s*(?:,\s*\\?[A-Za-z_][\w\\]*\s*(?:\([^;()\[\]]*\))?\s*)*,?\s*\]|;|\bfunction\b).)*?(?:requirements\s*:\s*\[(?:[^\];]*?,)?\s*[''"]_csrf_(?:request_header_)?token[''"]\s*=>|options\s*:\s*\[(?:[^\];]*?,)?\s*[''"]_auth[''"]\s*=>)(?:(?!\)\s*(?:,\s*\\?[A-Za-z_][\w\\]*\s*(?:\([^;()\[\]]*\))?\s*)*,?\s*\]|;|\bfunction\b).)*\)\s*(?:,\s*\\?[A-Za-z_][\w\\]*\s*(?:\([^;()\[\]]*\))?\s*)*,?\s*\]\s*(?:#\[[^\[\]]*(?:\[[^\[\]]*\][^\[\]]*)*\]\s*)*(?:(?:final|abstract|readonly)\s+)*class\s+\w+[^{]*(\{(?:[^{}]++|(?1))*\})'
+            # A class `_auth` that lists `cookie` does not count: cookie auth needs the token.
+            - pattern-regex: |-
+                (?sx)
+                (?(DEFINE)
+                  (?<str> '(?:[^'\\]|\\.)*+' | "(?:[^"\\]|\\.)*+" )
+                  (?<com> //[^\n]*+ | \#(?!\[)[^\n]*+ | /\*(?:[^*]|\*(?!/))*+\*/ )
+                  (?<ws> (?:\s++|(?&com))*+ )
+                  (?<nest> \[(?:(?&str)|(?&com)|(?&nest)|[^\[\]'"#/]|/(?![/*]))*+\] )
+                  (?<paren> \((?:(?&str)|(?&com)|(?&paren)|[^()'"#/]|/(?![/*]))*+\) )
+                  (?<other> \\?[A-Za-z_][\w\\]*+(?&ws)(?:(?&paren)(?&ws))?+ )
+                  (?<end> \)(?&ws)(?:,(?&ws)(?&other))*+(?:,(?&ws))?+\] )
+                  (?<atom> (?&str)|(?&com)|(?!(?&end)|;|\bfunction\b)[^'"#/]|/(?![/*]) )
+                  (?<item> (?&str)|(?&com)|(?&nest)|[^\[\]'"#/]|/(?![/*]) )
+                  (?<arg> (?:(?&str)|(?&com)|(?&nest)|(?&paren)|[^,()\[\]'"#/]|/(?![/*]))*+ )
+                )
+                \#\[(?&ws)(?:(?&other),(?&ws))*?\\?(?:\w+\\)*(?:[A-Z]\w*)?Route(?:Attribute)?\s*\(
+                (?:
+                  (?&atom)*?(?:requirements\s*:\s*\[(?:(?&item)*?,)?(?&ws)['"]_csrf_(?:request_header_)?token['"]\s*=>|options\s*:\s*\[(?:(?&item)*?,)?(?&ws)['"]_auth['"]\s*=>(?!(?&ws)\[(?&item)*?['"]cookie['"]))
+                | (?&ws)(?&arg),(?&arg),(?&ws)(?:\[(?:(?&item)*?,)?(?&ws)['"]_csrf_(?:request_header_)?token['"]\s*=>|(?&arg),(?&ws)\[(?:(?&item)*?,)?(?&ws)['"]_auth['"]\s*=>(?!(?&ws)\[(?&item)*?['"]cookie['"]))
+                )
+                (?&atom)*(?&end)
+                (?:(?&ws)\#(?&nest))*+(?&ws)(?:(?:final|abstract|readonly)\s++)*+
+                class\s+\w+[^{]*\K(?<body>\{(?:[^{}]++|(?&body))*\})
 
   - id: drupal-route-cookie-auth-state-changing-without-csrf-attribute
     languages: [php]
@@ -219,7 +266,28 @@ rules:
       - pattern-not: '$ATTR($PATH, $NAME, [..., "=~/^_csrf_(request_header_)?token$/" => $VALUE, ...], ...)'
       - pattern-not-inside:
           patterns:
-            - pattern-regex: '(?s)#\[\s*\\?(?:\w+\\)*(?:[A-Z]\w*)?Route(?:Attribute)?\s*\((?:(?!\)\s*(?:,\s*\\?[A-Za-z_][\w\\]*\s*(?:\([^;()\[\]]*\))?\s*)*,?\s*\]|;|\bfunction\b).)*?requirements\s*:\s*\[(?:[^\];]*?,)?\s*[''"]_csrf_(?:request_header_)?token[''"]\s*=>(?:(?!\)\s*(?:,\s*\\?[A-Za-z_][\w\\]*\s*(?:\([^;()\[\]]*\))?\s*)*,?\s*\]|;|\bfunction\b).)*\)\s*(?:,\s*\\?[A-Za-z_][\w\\]*\s*(?:\([^;()\[\]]*\))?\s*)*,?\s*\]\s*(?:#\[[^\[\]]*(?:\[[^\[\]]*\][^\[\]]*)*\]\s*)*(?:(?:final|abstract|readonly)\s+)*class\s+\w+[^{]*(\{(?:[^{}]++|(?1))*\})'
+            - pattern-regex: |-
+                (?sx)
+                (?(DEFINE)
+                  (?<str> '(?:[^'\\]|\\.)*+' | "(?:[^"\\]|\\.)*+" )
+                  (?<com> //[^\n]*+ | \#(?!\[)[^\n]*+ | /\*(?:[^*]|\*(?!/))*+\*/ )
+                  (?<ws> (?:\s++|(?&com))*+ )
+                  (?<nest> \[(?:(?&str)|(?&com)|(?&nest)|[^\[\]'"#/]|/(?![/*]))*+\] )
+                  (?<paren> \((?:(?&str)|(?&com)|(?&paren)|[^()'"#/]|/(?![/*]))*+\) )
+                  (?<other> \\?[A-Za-z_][\w\\]*+(?&ws)(?:(?&paren)(?&ws))?+ )
+                  (?<end> \)(?&ws)(?:,(?&ws)(?&other))*+(?:,(?&ws))?+\] )
+                  (?<atom> (?&str)|(?&com)|(?!(?&end)|;|\bfunction\b)[^'"#/]|/(?![/*]) )
+                  (?<item> (?&str)|(?&com)|(?&nest)|[^\[\]'"#/]|/(?![/*]) )
+                  (?<arg> (?:(?&str)|(?&com)|(?&nest)|(?&paren)|[^,()\[\]'"#/]|/(?![/*]))*+ )
+                )
+                \#\[(?&ws)(?:(?&other),(?&ws))*?\\?(?:\w+\\)*(?:[A-Z]\w*)?Route(?:Attribute)?\s*\(
+                (?:
+                  (?&atom)*?requirements\s*:\s*\[(?:(?&item)*?,)?(?&ws)['"]_csrf_(?:request_header_)?token['"]\s*=>
+                | (?&ws)(?&arg),(?&arg),(?&ws)\[(?:(?&item)*?,)?(?&ws)['"]_csrf_(?:request_header_)?token['"]\s*=>
+                )
+                (?&atom)*(?&end)
+                (?:(?&ws)\#(?&nest))*+(?&ws)(?:(?:final|abstract|readonly)\s++)*+
+                class\s+\w+[^{]*\K(?<body>\{(?:[^{}]++|(?&body))*\})
 
   - id: drupal-route-public-access-on-admin-path-attribute
     languages: [php]

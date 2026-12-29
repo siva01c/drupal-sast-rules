@@ -352,12 +352,14 @@ Things that cost time here:
 - The route attribute rules (`drupal-php-routes.yml`) look at one `#[Route]` attribute at a
   time. On a controller, the attribute on the class sets a path prefix and default
   requirements, options and methods for the method routes: an access requirement, a CSRF
-  requirement or `_auth` there suppresses the methods' findings, but a `/admin` prefix,
-  `methods:` or `_access: 'TRUE'` on the class is not combined with a method's attribute to
-  raise one. Reading the class attribute needs the class body's braces to balance: a `{` or `}`
-  alone in a string breaks it (a false positive, or a missed finding in a class that follows in
-  the same file), and so does a `)]` inside the class attribute's arguments. `requirements` and
-  `options` are recognised by name or as the third and fourth argument; `methods` only by name.
+  requirement or an `_auth` without `cookie` there suppresses the methods' findings, but a
+  `/admin` prefix, `methods:` or `_access: 'TRUE'` on the class is not combined with a method's
+  attribute to raise one. Reading the class attribute needs the class body's braces to balance:
+  a `{` or `}` alone in a string breaks it (a false positive, or a missed finding in a class
+  that follows in the same file). A `;`, a `)]` or the word `function` in the class
+  attribute's arguments, outside a string or a comment, can stop it being read.
+  `requirements` and `options` are recognised by name or as the third and fourth argument;
+  `methods` only by name.
   The attribute is recognised as `Route`, a namespaced `...\Route` or an alias ending in
   `Route` or `RouteAttribute`. A form class is recognised by `extends ...Form` / `...FormBase`
   or a `buildForm()` method. The rules report attributes in any directory, while Drupal reads

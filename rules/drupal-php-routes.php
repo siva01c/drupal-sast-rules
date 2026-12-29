@@ -596,3 +596,193 @@ class FixtureHooks {
   public function formAlter(array &$form, FormStateInterface $form_state, $form_id) {}
 
 }
+
+/**
+ * A class `_auth` that accepts the session cookie does not suppress the CSRF finding.
+ */
+#[Route(path: '/fixture/class-cookie', options: ['_auth' => ['key_auth', 'cookie']], requirements: ['_permission' => 'access content'])]
+class ClassCookieController extends ControllerBase {
+
+  // ruleid: drupal-route-state-changing-without-csrf-attribute
+  #[Route(path: '/save', name: 'fixture.class_cookie_save', methods: ['POST'])]
+  public function save() {
+    return [];
+  }
+
+}
+
+/**
+ * On a form class every attribute is its own route: one does not cover the next.
+ */
+// ok: drupal-route-without-access-check-attribute
+#[Route(path: '/fixture/form-a', name: 'fixture.form_a', requirements: ['_permission' => 'access content'])]
+// ruleid: drupal-route-without-access-check-attribute
+#[Route(path: '/fixture/form-b', name: 'fixture.form_b')]
+class TwoRoutesForm extends ConfigFormBase {
+
+  public function getFormId() {
+    return 'fixture_two_routes';
+  }
+
+}
+
+// ok: drupal-route-state-changing-without-csrf-attribute
+#[Route(path: '/fixture/invoke-a', name: 'fixture.invoke_a', methods: ['POST'], requirements: ['_permission' => 'access content', '_csrf_token' => 'TRUE'])]
+// ruleid: drupal-route-state-changing-without-csrf-attribute
+#[Route(path: '/fixture/invoke-b', name: 'fixture.invoke_b', methods: ['POST'], requirements: ['_permission' => 'access content'])]
+// ruleid: drupal-route-cookie-auth-state-changing-without-csrf-attribute
+#[Route(path: '/fixture/invoke-c', name: 'fixture.invoke_c', methods: ['POST'], requirements: ['_permission' => 'access content'], options: ['_auth' => ['cookie']])]
+class TwoRoutesInvokable {
+
+  public function __invoke() {
+    return [];
+  }
+
+}
+
+/**
+ * Positional requirements on the class attribute.
+ */
+#[\Symfony\Component\Routing\Attribute\Route('/fixture/class-positional', 'fixture.class_positional.', ['_permission' => 'access content', '_csrf_token' => 'TRUE'])]
+class ClassPositionalController extends ControllerBase {
+
+  // ok: drupal-route-without-access-check-attribute, drupal-route-state-changing-without-csrf-attribute
+  #[Route(path: '/save', name: 'save', methods: ['POST'])]
+  public function save() {
+    return [];
+  }
+
+  // ok: drupal-route-cookie-auth-state-changing-without-csrf-attribute
+  #[Route(path: '/cookie', name: 'cookie', methods: ['POST'], options: ['_auth' => ['cookie']])]
+  public function cookie() {
+    return [];
+  }
+
+}
+
+/**
+ * Positional options on the class attribute.
+ */
+#[\Symfony\Component\Routing\Attribute\Route('/fixture/class-positional-auth', null, [], ['parameters' => ['node' => ['type' => 'entity:node']], '_auth' => ['key_auth']])]
+class ClassPositionalAuthController extends ControllerBase {
+
+  // The class options hold `_auth` and no access requirement.
+  // ruleid: drupal-route-without-access-check-attribute
+  #[Route(path: '/save', name: 'fixture.positional_auth', methods: ['POST'])]
+  public function save() {
+    // ok: drupal-route-state-changing-without-csrf-attribute
+    return [];
+  }
+
+}
+
+/**
+ * Earlier entries of the class arrays hold brackets, semicolons and `)]`.
+ */
+#[Route(path: '/fixture/brackets', requirements: ['id' => '[0-9]+', 'sep' => '[;)\]]', 'x' => ')]', '_permission' => 'access content', '_csrf_token' => 'TRUE', 'y' => '[^;]+'])]
+class BracketRequirementsController extends ControllerBase {
+
+  // ok: drupal-route-without-access-check-attribute, drupal-route-state-changing-without-csrf-attribute
+  #[Route(path: '/save', name: 'fixture.brackets_save', methods: ['POST'])]
+  public function save() {
+    return [];
+  }
+
+  // ok: drupal-route-cookie-auth-state-changing-without-csrf-attribute
+  #[Route(path: '/cookie', name: 'fixture.brackets_cookie', methods: ['POST'], options: ['_auth' => ['cookie']])]
+  public function cookie() {
+    return [];
+  }
+
+}
+
+/**
+ * Skipping brackets and strings does not find keys where there are none.
+ */
+#[Route(path: '/fixture/brackets-open', requirements: ['id' => '[0-9]+', 'x' => "'_permission' => ', _csrf_token"], defaults: ['_permission' => 'x'])]
+class BracketOpenController extends ControllerBase {
+
+  // ruleid: drupal-route-without-access-check-attribute, drupal-route-state-changing-without-csrf-attribute
+  #[Route(path: '/save', name: 'fixture.brackets_open', methods: ['POST'])]
+  public function save() {
+    return [];
+  }
+
+  // ruleid: drupal-route-cookie-auth-state-changing-without-csrf-attribute
+  #[Route(path: '/cookie', name: 'fixture.brackets_open_cookie', methods: ['POST'], requirements: ['_permission' => 'x'], options: ['_auth' => ['cookie']])]
+  public function cookie() {
+    return [];
+  }
+
+}
+
+/**
+ * The class attribute first in a group, before another attribute.
+ */
+#[Route(path: '/fixture/group-first', requirements: ['_permission' => 'access content', '_csrf_token' => 'TRUE']), \Deprecated]
+class GroupFirstController extends ControllerBase {
+
+  // ok: drupal-route-without-access-check-attribute, drupal-route-state-changing-without-csrf-attribute
+  #[Route(path: '/save', name: 'fixture.group_first_save', methods: ['POST'])]
+  public function save() {
+    return [];
+  }
+
+  // ok: drupal-route-cookie-auth-state-changing-without-csrf-attribute
+  #[Route(path: '/cookie', name: 'fixture.group_first_cookie', methods: ['POST'], options: ['_auth' => ['cookie']])]
+  public function cookie() {
+    return [];
+  }
+
+}
+
+/**
+ * A trailing comma in the attribute group.
+ */
+#[Route(path: '/fixture/group-comma', requirements: ['_permission' => 'access content', '_csrf_token' => 'TRUE']),]
+class GroupCommaController extends ControllerBase {
+
+  // ok: drupal-route-without-access-check-attribute, drupal-route-state-changing-without-csrf-attribute
+  #[Route(path: '/save', name: 'fixture.group_comma_save', methods: ['POST'])]
+  public function save() {
+    return [];
+  }
+
+  // ok: drupal-route-cookie-auth-state-changing-without-csrf-attribute
+  #[Route(path: '/cookie', name: 'fixture.group_comma_cookie', methods: ['POST'], options: ['_auth' => ['cookie']])]
+  public function cookie() {
+    return [];
+  }
+
+}
+
+/**
+ * Comments, a docblock and other attributes around the class attribute.
+ */
+#[\AllowDynamicProperties, Route(path: '/fixture/commented', requirements: [
+  // A comment with a ] in it, and an apostrophe's.
+  '_permission' => 'access content',
+  '_csrf_token' => 'TRUE',
+])]
+// A line comment.
+# A hash comment.
+/**
+ * A docblock with a ] and a ).
+ */
+#[\Deprecated('Use [another] one.')]
+/* A block comment. */
+final class CommentedController extends ControllerBase {
+
+  // ok: drupal-route-without-access-check-attribute, drupal-route-state-changing-without-csrf-attribute
+  #[Route(path: '/save', name: 'fixture.commented_save', methods: ['POST'])]
+  public function save() {
+    return [];
+  }
+
+  // ok: drupal-route-cookie-auth-state-changing-without-csrf-attribute
+  #[Route(path: '/cookie', name: 'fixture.commented_cookie', methods: ['POST'], options: ['_auth' => ['cookie']])]
+  public function cookie() {
+    return [];
+  }
+
+}
