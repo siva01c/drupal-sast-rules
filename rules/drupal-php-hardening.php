@@ -651,6 +651,11 @@ class RedirectNumericHostFixture {
     // A numeric user name with the host in the next literal or with a quote in the password.
     // ok: drupal-open-redirect-numeric-host
     $z = sprintf('ftp://%d@', (int) $request->query->get('uid')) . 'files.example.com';
+    // The host after a format that ends in `@` is a value: still reported.
+    // ruleid: drupal-open-redirect-numeric-host
+    $ad = sprintf('https://%d@', (int) $request->query->get('uid')) . (int) $request->query->get('ip');
+    // ruleid: drupal-open-redirect-numeric-host
+    $ae = sprintf('https://%s@', $request->query->filter('u')) . 'files.example.com';
     // ok: drupal-open-redirect-numeric-host
     $aa = sprintf("ftp://%d:it's@files.example.com/", (int) $request->query->get('uid'));
     // ok: drupal-open-redirect-numeric-host
