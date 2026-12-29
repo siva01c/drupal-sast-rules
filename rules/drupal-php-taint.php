@@ -725,4 +725,10 @@ class RawRouteParameterFixture {
     return readfile('/var/data/' . $this->routeMatch->getRawParameter('file'));
   }
 
+  public function lookup() {
+    $raw = $this->routeMatch->getRawParameters();
+    // ruleid: drupal-sqli-from-request
+    return $this->database->query("SELECT 1 FROM {t} WHERE a = '" . $raw->get('slug') . "'");
+  }
+
 }
