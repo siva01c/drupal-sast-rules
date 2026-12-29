@@ -55,6 +55,11 @@
   <a title="{{ link_title|trans }}">x</a> {# BAD: drupal-twig-translate-variable #}
   <p>{{ "Hello #{node.label}"|t }}</p> {# BAD: drupal-twig-translate-variable #}
   <p>{{ '#{not_interpolated}'|t }}</p>
+  {# translate with label|t #}
+  {#
+    Example: {{ title|t }}
+  #}
+  {# note #} <p>{{ name|t }}</p> {# BAD: drupal-twig-translate-variable #}
   <p>{{ 'Read more'|t }}</p>
   <p>{{ "Hello @name"|t({'@name': name}) }}</p>
   <p>{{ 'Hello' | trans }}</p>

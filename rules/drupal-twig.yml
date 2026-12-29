@@ -89,7 +89,8 @@ rules:
         interpolates (`"Hi #{name}"|t`) is an expression and is reported, unless the
         interpolation itself holds a double quote. A literal followed by more filters
         (`'Hello'|t|upper`) and `{% trans %}` blocks are not reported; a literal in parentheses
-        or after another filter (`('Hello')|t`, `'Hello'|upper|t`) is.
+        or after another filter (`('Hello')|t`, `'Hello'|upper|t`) is. Text inside a `{# ... #}`
+        comment is not reported.
       references:
         - https://www.drupal.org/docs/theming-drupal/twig-in-drupal/filters-modifying-variables-in-twig-templates
     paths:
@@ -98,9 +99,12 @@ rules:
     # A `|t` or `|trans` filter (not `||`, `|title`, `|trans_x`) whose operand does not end in a
     # quote right before the `|` (a variable, an attribute, a call or a parenthesised expression),
     # or is a double-quoted string with `#{...}` interpolation (single quotes do not interpolate).
-    pattern-either:
-      - pattern-regex: '[^''"\s|]\s*\|\s*(?:t|trans)\b(?![\w-])'
-      - pattern-regex: '"[^"\n]*#\{[^"\n]*"\s*\|\s*(?:t|trans)\b(?![\w-])'
+    # Not inside a `{# ... #}` comment, which may span lines.
+    patterns:
+      - pattern-either:
+          - pattern-regex: '[^''"\s|]\s*\|\s*(?:t|trans)\b(?![\w-])'
+          - pattern-regex: '"[^"\n]*#\{[^"\n]*"\s*\|\s*(?:t|trans)\b(?![\w-])'
+      - pattern-not-regex: '\{#(?:(?!#\})[\s\S])*#\}'
 
   - id: drupal-twig-debug-output
     languages: [generic]

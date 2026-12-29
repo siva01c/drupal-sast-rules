@@ -609,6 +609,20 @@ class RedirectNumericHostFixture {
     $g = sprintf('@%d', (int) $request->query->get('ts'));
     // ok: drupal-open-redirect-numeric-host
     $h = sprintf('https://example.com/node/%d', (int) $request->query->get('id'));
+    // The number followed by `@` is the user name; the host is fixed.
+    // ok: drupal-open-redirect-numeric-host
+    $j = sprintf('ftp://%d@files.example.com/', (int) $request->query->get('uid'));
+    // ok: drupal-open-redirect-numeric-host
+    $k = sprintf('ftp://%1$d:secret@files.example.com/', (int) $request->query->get('uid'));
+    // ok: drupal-open-redirect-numeric-host
+    $l = 'ftp://' . (int) $request->query->get('uid') . '@files.example.com/';
+    // An `@` after the path does not end a user name.
+    // ruleid: drupal-open-redirect-numeric-host
+    $m = sprintf('https://%d/mail@example.com', (int) $request->query->get('ip'));
+    // ruleid: drupal-open-redirect-numeric-host
+    $n = 'https://' . (int) $request->query->get('ip') . '/mail@example.com';
+    // ruleid: drupal-open-redirect-numeric-host
+    $o = 'https://user@' . (int) $request->query->get('ip') . '/?to=a@b';
   }
 
 }
