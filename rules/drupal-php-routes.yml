@@ -1,0 +1,296 @@
+# Custom Semgrep rules for Drupal routes declared with a PHP attribute (Drupal 11.4+).
+#
+# The same checks as rules/drupal-routing.yml, for routes written as `#[Route(...)]` on a
+# controller method or a form class instead of in `*.routing.yml`. Drupal's
+# AttributeRouteDiscovery reads every attribute that is a Symfony Route: the Drupal class
+# (Drupal\Core\Routing\Attribute\Route, which adds `title:`) and the Symfony one. Each rule id
+# is the id of its YAML twin with `-attribute` appended. `metadata.asvs` holds requirement IDs
+# of OWASP ASVS 5.0.0.
+#
+# How an attribute is matched (the same on Opengrep 2.2.0 and Semgrep 1.182.1):
+# - A pattern cannot contain `#[...]` (it does not parse), but an attribute matches a call
+#   pattern, `$ATTR(...)`, with its named arguments (`path:`, `methods:`, `requirements:`,
+#   `options:`).
+# - A fully-qualified name written in a pattern matches on Opengrep only, so the name is bound
+#   to `$ATTR` and checked by a regular expression: `Route`, a namespaced `...\Route`, and an
+#   alias that ends in `Route` or `RouteAttribute` (`use ... as SymfonyRoute`).
+# - Strings are matched with literal or `"=~/regex/"` patterns, not `metavariable-regex`:
+#   Semgrep binds a double-quoted string to its first two characters, so a regex on the bound
+#   text fails for `"POST"`; the literal patterns match both quote styles on both engines.
+#
+# What one rule sees: a single attribute. On a controller, the attribute on the class is not a
+# route; it gives every method route of the class a path prefix and default requirements,
+# options and methods. The rules read it only to drop a finding: an access requirement, a CSRF
+# requirement or `_auth` there counts for the methods (a regular expression over the class,
+# whose braces must balance). A path prefix, `methods:` or `_access: 'TRUE'` on the class
+# attribute is not combined with a method's to raise a finding. On a form class, each Route
+# attribute on the class is a route of that form (Drupal reads no route attributes from the
+# methods of a form).
+#
+# Tests: rules/drupal-php-routes.php holds `ruleid:` / `ok:` fixtures.
+#   semgrep --test rules/
+
+rules:
+  - id: drupal-route-without-access-check-attribute
+    languages: [php]
+    severity: WARNING
+    message: >-
+      This Route attribute declares a route with no access requirement. Add `_permission`,
+      `_custom_access`, `_entity_access`, `_role` or `_user_is_logged_in` to `requirements:`
+      (here or on the class's Route attribute); a route that is meant to be public says so
+      with `'_access' => 'TRUE'`.
+    metadata:
+      category: security
+      asvs: ["V8.2.1"]
+      cwe: ["CWE-862: Missing Authorization"]
+      owasp: ["A01:2021 - Broken Access Control"]
+      confidence: MEDIUM
+      triage: >-
+        True positive for a route without `requirements:` (Drupal denies it, but the intent is
+        missing) and for one whose requirements hold only `_csrf_token`, `_format`, `_method`
+        or parameter patterns. False positive when an access check has a key the rule does not
+        recognise (it knows the core keys and `_access_*`, `*_access`, `*_permission`): check
+        its access_check service. Also false positive when the requirement is on the class's
+        Route attribute and the rule could not read the class (a brace in a string that leaves
+        the class body unbalanced). Reported: attributes on a method, on a form class and on an
+        invokable controller class (`__invoke`). Not reported: the attribute on another
+        controller class, which only sets defaults for its method routes.
+      references:
+        - https://www.drupal.org/docs/drupal-apis/routing-system/access-checking-on-routes
+    patterns:
+      - pattern: $ATTR(...)
+      - metavariable-regex:
+          metavariable: $ATTR
+          regex: '^\\?(\w+\\)*([A-Z]\w*)?Route(Attribute)?$'
+      # Where an attribute is a route: on a method, or on a form class or an invokable
+      # controller (outside any method).
+      - pattern-either:
+          - patterns:
+              - pattern: $ATTR(...)
+              - pattern-inside: |
+                  function $FN(...) { ... }
+          - patterns:
+              - pattern: $ATTR(...)
+              - pattern-not-inside: |
+                  function $FN(...) { ... }
+              - pattern-either:
+                  - patterns:
+                      - pattern-inside: |
+                          class $CLASS extends $PARENT { ... }
+                      - metavariable-regex:
+                          metavariable: $PARENT
+                          regex: '.*Form(Base)?$'
+                  - pattern-inside: |
+                      class $CLASS { ... function buildForm(...) { ... } ... }
+                  - pattern-inside: |
+                      class $CLASS { ... function __invoke(...) { ... } ... }
+      # Any access requirement: the core keys and the usual names of contrib and custom access
+      # checks (`_access_*`, `*_access`, `*_permission`).
+      # `requirements:` named, or the third argument (path, name, requirements, options, ...).
+      - pattern-not: '$ATTR(..., requirements: [..., "=~/^_(permission|role|user_is_logged_in|access|access_\w+|\w+_access|\w+_permission)$/" => $VALUE, ...], ...)'
+      - pattern-not: '$ATTR($PATH, $NAME, [..., "=~/^_(permission|role|user_is_logged_in|access|access_\w+|\w+_access|\w+_permission)$/" => $VALUE, ...], ...)'
+      # The same requirement on the class's Route attribute applies to every method route.
+      - pattern-not-inside:
+          patterns:
+            - pattern-regex: '(?s)#\[\s*\\?(?:\w+\\)*(?:[A-Z]\w*)?Route(?:Attribute)?\s*\((?:(?!\)\s*(?:,\s*\\?[A-Za-z_][\w\\]*\s*(?:\([^;()\[\]]*\))?\s*)*,?\s*\]|;|\bfunction\b).)*?requirements\s*:\s*\[(?:[^\];]*?,)?\s*[''"]_(?:permission|role|user_is_logged_in|access|access_\w+|\w+_access|\w+_permission)[''"]\s*=>(?:(?!\)\s*(?:,\s*\\?[A-Za-z_][\w\\]*\s*(?:\([^;()\[\]]*\))?\s*)*,?\s*\]|;|\bfunction\b).)*\)\s*(?:,\s*\\?[A-Za-z_][\w\\]*\s*(?:\([^;()\[\]]*\))?\s*)*,?\s*\]\s*(?:#\[[^\[\]]*(?:\[[^\[\]]*\][^\[\]]*)*\]\s*)*(?:(?:final|abstract|readonly)\s+)*class\s+\w+[^{]*(\{(?:[^{}]++|(?1))*\})'
+
+  - id: drupal-route-state-changing-without-csrf-attribute
+    languages: [php]
+    severity: WARNING
+    message: >-
+      This Route attribute declares a route that accepts a state-changing method (POST, PUT,
+      PATCH, DELETE) and has no CSRF requirement. With cookie authentication another site can
+      make a logged-in user's browser send the request. Add `'_csrf_token' => 'TRUE'` (links)
+      or `'_csrf_request_header_token' => 'TRUE'` (requests made by JavaScript with an
+      `X-CSRF-Token` header from `/session/token`) to `requirements:`.
+    metadata:
+      category: security
+      asvs: ["V3.5.1"]
+      cwe: ["CWE-352: Cross-Site Request Forgery (CSRF)"]
+      owasp: ["A01:2021 - Broken Access Control"]
+      confidence: MEDIUM
+      triage: >-
+        True positive when the route is reachable with a session cookie (the default). Lower
+        impact when the session cookie is SameSite=Lax (Drupal's default setting
+        `cookie_samesite`), which already blocks most cross-site POSTs, but it is still a
+        missing control. False positive when the route is only used with token or key
+        authentication (`options: ['_auth' => [...]]`, on the attribute or on the class's Route
+        attribute, is excluded), or when the controller checks the token itself. Not reported:
+        attributes on a form class (each is a `_form` route, and the form API adds and checks
+        the form token for a logged-in user), attributes without `methods:` (they accept every
+        method) and methods set only on the class's Route attribute; review controllers that
+        change state on such routes. A route with `_auth: [basic_auth]` is skipped like other
+        non-cookie providers, although a browser resends Basic credentials by itself.
+      references:
+        - https://www.drupal.org/node/2133117
+    patterns:
+      - pattern: $ATTR(...)
+      - metavariable-regex:
+          metavariable: $ATTR
+          regex: '^\\?(\w+\\)*([A-Z]\w*)?Route(Attribute)?$'
+      # On a method, or on an invokable controller class. The attribute of a form class is
+      # neither, so form routes are not reported: the form API adds and checks its own token
+      # for a logged-in user (Drupal reads no route attributes from a form's methods).
+      - pattern-either:
+          - patterns:
+              - pattern: $ATTR(...)
+              - pattern-inside: |
+                  function $FN(...) { ... }
+          - patterns:
+              - pattern: $ATTR(...)
+              - pattern-not-inside: |
+                  function $FN(...) { ... }
+              - pattern-inside: |
+                  class $CLASS { ... function __invoke(...) { ... } ... }
+      # `methods: ['POST']`, the scalar `methods: 'POST'` (any case) and Symfony's
+      # `Request::METHOD_POST` are the same for the router.
+      - pattern-either:
+          - pattern: '$ATTR(..., methods: "=~/(?i)^(post|put|patch|delete)$/", ...)'
+          - pattern: '$ATTR(..., methods: [..., "=~/(?i)^(post|put|patch|delete)$/", ...], ...)'
+          - patterns:
+              - pattern-either:
+                  - pattern: '$ATTR(..., methods: $REQUEST::$CONST, ...)'
+                  - pattern: '$ATTR(..., methods: [..., $REQUEST::$CONST, ...], ...)'
+              - metavariable-regex:
+                  metavariable: $CONST
+                  regex: '^METHOD_(POST|PUT|PATCH|DELETE)$'
+      - pattern-not: '$ATTR(..., requirements: [..., "=~/^_csrf_(request_header_)?token$/" => $VALUE, ...], ...)'
+      - pattern-not: '$ATTR($PATH, $NAME, [..., "=~/^_csrf_(request_header_)?token$/" => $VALUE, ...], ...)'
+      - pattern-not: '$ATTR(..., options: [..., "_auth" => $AUTH, ...], ...)'
+      - pattern-not: '$ATTR($PATH, $NAME, $REQUIREMENTS, [..., "_auth" => $AUTH, ...], ...)'
+      # A CSRF requirement or `_auth` on the class's Route attribute applies to every method route.
+      - pattern-not-inside:
+          patterns:
+            - pattern-regex: '(?s)#\[\s*\\?(?:\w+\\)*(?:[A-Z]\w*)?Route(?:Attribute)?\s*\((?:(?!\)\s*(?:,\s*\\?[A-Za-z_][\w\\]*\s*(?:\([^;()\[\]]*\))?\s*)*,?\s*\]|;|\bfunction\b).)*?(?:requirements\s*:\s*\[(?:[^\];]*?,)?\s*[''"]_csrf_(?:request_header_)?token[''"]\s*=>|options\s*:\s*\[(?:[^\];]*?,)?\s*[''"]_auth[''"]\s*=>)(?:(?!\)\s*(?:,\s*\\?[A-Za-z_][\w\\]*\s*(?:\([^;()\[\]]*\))?\s*)*,?\s*\]|;|\bfunction\b).)*\)\s*(?:,\s*\\?[A-Za-z_][\w\\]*\s*(?:\([^;()\[\]]*\))?\s*)*,?\s*\]\s*(?:#\[[^\[\]]*(?:\[[^\[\]]*\][^\[\]]*)*\]\s*)*(?:(?:final|abstract|readonly)\s+)*class\s+\w+[^{]*(\{(?:[^{}]++|(?1))*\})'
+
+  - id: drupal-route-cookie-auth-state-changing-without-csrf-attribute
+    languages: [php]
+    severity: WARNING
+    message: >-
+      This Route attribute declares a route that accepts a state-changing method, lists the
+      `cookie` authentication provider in `options: ['_auth' => [...]]` and has no CSRF
+      requirement. Cookie authentication is exactly the case CSRF protection exists for: add
+      `'_csrf_token' => 'TRUE'` or `'_csrf_request_header_token' => 'TRUE'`.
+    metadata:
+      category: security
+      asvs: ["V3.5.1"]
+      cwe: ["CWE-352: Cross-Site Request Forgery (CSRF)"]
+      owasp: ["A01:2021 - Broken Access Control"]
+      confidence: HIGH
+      triage: >-
+        True positive. The companion rule drupal-route-state-changing-without-csrf-attribute
+        skips routes that declare `_auth`, because key or token authentication is not
+        CSRF-prone; this one catches the routes among them that also accept the session
+        cookie. Attributes on a form class are not reported: they carry the form token. Only
+        `_auth` and `methods:` written on the same attribute are seen, not those of the class's
+        Route attribute.
+      references:
+        - https://www.drupal.org/node/2133117
+    patterns:
+      - pattern: $ATTR(...)
+      - metavariable-regex:
+          metavariable: $ATTR
+          regex: '^\\?(\w+\\)*([A-Z]\w*)?Route(Attribute)?$'
+      - pattern-either:
+          - patterns:
+              - pattern: $ATTR(...)
+              - pattern-inside: |
+                  function $FN(...) { ... }
+          - patterns:
+              - pattern: $ATTR(...)
+              - pattern-not-inside: |
+                  function $FN(...) { ... }
+              - pattern-inside: |
+                  class $CLASS { ... function __invoke(...) { ... } ... }
+      - pattern-either:
+          - pattern: '$ATTR(..., methods: "=~/(?i)^(post|put|patch|delete)$/", ...)'
+          - pattern: '$ATTR(..., methods: [..., "=~/(?i)^(post|put|patch|delete)$/", ...], ...)'
+          - patterns:
+              - pattern-either:
+                  - pattern: '$ATTR(..., methods: $REQUEST::$CONST, ...)'
+                  - pattern: '$ATTR(..., methods: [..., $REQUEST::$CONST, ...], ...)'
+              - metavariable-regex:
+                  metavariable: $CONST
+                  regex: '^METHOD_(POST|PUT|PATCH|DELETE)$'
+      - pattern-either:
+          - pattern: '$ATTR(..., options: [..., "_auth" => [..., "cookie", ...], ...], ...)'
+          - pattern: '$ATTR($PATH, $NAME, $REQUIREMENTS, [..., "_auth" => [..., "cookie", ...], ...], ...)'
+      - pattern-not: '$ATTR(..., requirements: [..., "=~/^_csrf_(request_header_)?token$/" => $VALUE, ...], ...)'
+      - pattern-not: '$ATTR($PATH, $NAME, [..., "=~/^_csrf_(request_header_)?token$/" => $VALUE, ...], ...)'
+      - pattern-not-inside:
+          patterns:
+            - pattern-regex: '(?s)#\[\s*\\?(?:\w+\\)*(?:[A-Z]\w*)?Route(?:Attribute)?\s*\((?:(?!\)\s*(?:,\s*\\?[A-Za-z_][\w\\]*\s*(?:\([^;()\[\]]*\))?\s*)*,?\s*\]|;|\bfunction\b).)*?requirements\s*:\s*\[(?:[^\];]*?,)?\s*[''"]_csrf_(?:request_header_)?token[''"]\s*=>(?:(?!\)\s*(?:,\s*\\?[A-Za-z_][\w\\]*\s*(?:\([^;()\[\]]*\))?\s*)*,?\s*\]|;|\bfunction\b).)*\)\s*(?:,\s*\\?[A-Za-z_][\w\\]*\s*(?:\([^;()\[\]]*\))?\s*)*,?\s*\]\s*(?:#\[[^\[\]]*(?:\[[^\[\]]*\][^\[\]]*)*\]\s*)*(?:(?:final|abstract|readonly)\s+)*class\s+\w+[^{]*(\{(?:[^{}]++|(?1))*\})'
+
+  - id: drupal-route-public-access-on-admin-path-attribute
+    languages: [php]
+    severity: ERROR
+    message: >-
+      This Route attribute makes a path under /admin open to everyone
+      (`'_access' => 'TRUE'`). Administration pages need a permission (`_permission`) or a
+      custom access check.
+    metadata:
+      category: security
+      asvs: ["V8.2.1"]
+      cwe: ["CWE-862: Missing Authorization"]
+      owasp: ["A01:2021 - Broken Access Control"]
+      confidence: HIGH
+      triage: >-
+        True positive unless the page is a public landing page that happens to live under
+        /admin (rare). Anything that shows or changes site data is a finding. On a controller
+        class the attribute sets the path prefix and requirements of every method route. Only
+        a path and `_access` written on the same attribute are seen: a `/admin` prefix on the
+        class's Route attribute with `_access` on a method (or the reverse) is not reported.
+      references:
+        - https://www.drupal.org/docs/drupal-apis/routing-system/access-checking-on-routes
+    patterns:
+      - pattern: $ATTR(...)
+      - metavariable-regex:
+          metavariable: $ATTR
+          regex: '^\\?(\w+\\)*([A-Z]\w*)?Route(Attribute)?$'
+      # The path is the first argument, named or not.
+      - pattern-either:
+          - pattern: '$ATTR(..., path: "=~/^\/admin(\/|$)/", ...)'
+          - pattern: '$ATTR("=~/^\/admin(\/|$)/", ...)'
+      - pattern-either:
+          - pattern: '$ATTR(..., requirements: [..., "_access" => "TRUE", ...], ...)'
+          - pattern: '$ATTR($PATH, $NAME, [..., "_access" => "TRUE", ...], ...)'
+
+  - id: drupal-route-public-state-changing-attribute
+    languages: [php]
+    severity: WARNING
+    message: >-
+      This Route attribute declares a route that is open to everyone (`'_access' => 'TRUE'`)
+      and accepts a state-changing method. Check that the controller authenticates the caller
+      itself (a signed webhook, a token in the request), validates the input and limits the
+      rate.
+    metadata:
+      category: security
+      asvs: ["V8.2.1"]
+      cwe: ["CWE-862: Missing Authorization"]
+      owasp: ["A01:2021 - Broken Access Control"]
+      confidence: LOW
+      triage: >-
+        An audit rule. A public POST for a contact form, a registration, a password reset or a
+        webhook is a legitimate case. True positive when the controller reads or changes data
+        tied to a user or a site and does not check a token. Only `_access` and `methods:`
+        written on the same attribute are seen.
+      references:
+        - https://www.drupal.org/docs/drupal-apis/routing-system/access-checking-on-routes
+    patterns:
+      - pattern: $ATTR(...)
+      - metavariable-regex:
+          metavariable: $ATTR
+          regex: '^\\?(\w+\\)*([A-Z]\w*)?Route(Attribute)?$'
+      - pattern-either:
+          - pattern: '$ATTR(..., requirements: [..., "_access" => "TRUE", ...], ...)'
+          - pattern: '$ATTR($PATH, $NAME, [..., "_access" => "TRUE", ...], ...)'
+      - pattern-either:
+          - pattern: '$ATTR(..., methods: "=~/(?i)^(post|put|patch|delete)$/", ...)'
+          - pattern: '$ATTR(..., methods: [..., "=~/(?i)^(post|put|patch|delete)$/", ...], ...)'
+          - patterns:
+              - pattern-either:
+                  - pattern: '$ATTR(..., methods: $REQUEST::$CONST, ...)'
+                  - pattern: '$ATTR(..., methods: [..., $REQUEST::$CONST, ...], ...)'
+              - metavariable-regex:
+                  metavariable: $CONST
+                  regex: '^METHOD_(POST|PUT|PATCH|DELETE)$'
