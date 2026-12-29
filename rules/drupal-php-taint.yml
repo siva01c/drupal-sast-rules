@@ -147,15 +147,11 @@ rules:
               metavariable: $FORM_STATE
               regex: '(?s)^.*((\$|_|->|[Ss]ub)[Ff]orm_?[Ss]tate|[a-z0-9]FormState)(\(\))?(\s*->\s*cleanValues\(\))?$'
     pattern-sanitizers:
-      # A number after fixed text that already ends the host part cannot name another host:
-      # '/node/' . (int) $id (a path starting with one slash) or 'https://example.com/' . (int).
-      # Not a bare cast, and not after '//', 'https://' or 'user@': the decimal form of an IPv4
-      # address (`//3232235777`) is a host. A backslash after the first slash counts as a slash
-      # in browsers, so it does not end the host either.
-      - pattern: '"=~/^\/[^\/\\\\]/" . (int) $X'
-      - pattern: '"=~/^\/[^\/\\\\]/" . intval(...)'
-      - pattern: '"=~/^[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\/\\\\@?#]+[\/?#]/" . (int) $X'
-      - pattern: '"=~/^[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\/\\\\@?#]+[\/?#]/" . intval(...)'
+      # A number in the path or the query cannot name another host. A number right after '//',
+      # 'https://' or 'user@' can (the decimal form of an IPv4 address): that case is reported by
+      # drupal-open-redirect-numeric-host in drupal-php-hardening.yml.
+      - pattern: (int) $X
+      - pattern: intval(...)
       # An entity loaded by an id from the input: its fields come from the database, not from
       # the request (a field a user filled in earlier is stored input, which the pattern rules
       # such as #markup with a variable still see).

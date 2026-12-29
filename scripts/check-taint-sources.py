@@ -4,16 +4,17 @@
 Every taint rule in rules/drupal-php-taint.yml carries its own copy of the request-input
 sources and of the shared sanitizers (entity loads, typed getters, ...): YAML anchors do not
 survive a merge of rule files, so the lists are repeated on purpose. This script fails when
-the copies drift apart, apart from the differences listed below with their reason (one of
-them a known gap, not a choice).
+the copies drift apart, apart from the differences listed below with their reason.
 
 - pattern-sources: every rule must list the same items, plus the EXTRA_SOURCES of that rule.
-- pattern-sanitizers: an item listed by more than half of the rules is shared and must be in
-  every rule, except where MISSING_SANITIZERS leaves it out. Items listed by fewer rules are
+- pattern-sanitizers: an item listed by half of the rules or more is shared and must be in
+  every rule, except where MISSING_SANITIZERS leaves it out (on a tie both forms count as
+  shared, so a change made in only half of the rules fails). Items listed by fewer rules are
   the rules' own (Html::escape() for the XSS rule, basename() for paths, ...) and not checked.
 
 Standard library only (the CI images have no PyYAML): the rule file is read as text. A rule
-starts at `  - id:`, a list at `    pattern-sources:` / `    pattern-sanitizers:`, and each
+starts at `  - id:`, a list at `    pattern-sources:` / `    pattern-sanitizers:` (a trailing
+comment is allowed, any other spelling of these keys is an error), and each
 item at the first `- ` line inside the list, with everything indented deeper belonging to it.
 Comment lines and blank lines are ignored; nothing else is normalised.
 
@@ -51,17 +52,12 @@ EXTRA_SOURCES = {item: ALPHA_ALNUM_RULES for item in ALPHA_ALNUM_SOURCES}
 
 # Shared sanitizer items -> the rules that leave them out on purpose.
 MISSING_SANITIZERS = {item: ALPHA_ALNUM_RULES for item in ALPHA_ALNUM_SANITIZERS}
-# The open-redirect rule cleans an integer cast only after fixed text that ends the host part
-# ('/node/' . (int) $id): a bare cast, or one right after '//' or 'https://', can be the decimal
-# form of an IPv4 address and so name another host.
-for _item in ("pattern: (int) $X", "pattern: intval(...)"):
-    MISSING_SANITIZERS[_item] = {"drupal-open-redirect-from-request"}
 
 RULE = re.compile(r"^  - id:\s*(\S+)\s*$")
 # A trailing comment after the key is allowed; any other spelling of these keys is an error
 # (see LOOSE_LIST), so that a rule cannot drop out of the comparison unnoticed.
 LIST = re.compile(r"^    (pattern-sources|pattern-sanitizers):\s*(?:#.*)?$")
-LOOSE_LIST = re.compile(r"^\s*(pattern-sources|pattern-sanitizers)\s*:")
+LOOSE_LIST = re.compile(r"^\s*['\"]?(pattern-sources|pattern-sanitizers)['\"]?\s*:")
 
 
 def indent(line):

@@ -6,6 +6,7 @@
 // These are deliberately insecure examples (eval, disabled TLS verification, shell calls)
 // used only as test input for the rules; they are never executed or loaded by Drupal.
 
+use Drupal\Core\Routing\TrustedRedirectResponse;
 use Drupal\Core\Cache\CacheableJsonResponse;
 use Drupal\Core\Form\FormStateInterface;
 use Symfony\Component\HttpFoundation\JsonResponse;
@@ -523,3 +524,29 @@ function example_form_alter(array &$form, FormStateInterface $form_state, $form_
 // A statement outside any function.
 // ruleid: drupal-form-token-disabled
 $form['#token'] = FALSE;
+
+// A number or a letters-and-digits value right after '//', '://' or '@' is the host.
+class RedirectNumericHostFixture {
+
+  public function go($request) {
+    // ruleid: drupal-open-redirect-numeric-host
+    $a = new TrustedRedirectResponse('//' . (int) $request->query->get('ip'));
+    // ruleid: drupal-open-redirect-numeric-host
+    $b = new TrustedRedirectResponse('https://' . $request->query->getInt('ip') . '/x');
+    // ruleid: drupal-open-redirect-numeric-host
+    $c = new TrustedRedirectResponse('https://user@' . intval($request->query->get('ip')));
+    // ruleid: drupal-open-redirect-numeric-host
+    $d = new TrustedRedirectResponse('//' . $request->query->getAlnum('host'));
+    $ip = (int) $request->query->get('ip');
+    // ruleid: drupal-open-redirect-numeric-host
+    $e = new TrustedRedirectResponse('http://' . $ip);
+    // ok: drupal-open-redirect-numeric-host
+    $f = new TrustedRedirectResponse('/node/' . (int) $request->query->get('id'));
+    // ok: drupal-open-redirect-numeric-host
+    $g = new TrustedRedirectResponse('//example.com/node/' . (int) $request->query->get('id'));
+    // ok: drupal-open-redirect-numeric-host
+    return new TrustedRedirectResponse('https://example.com/?page=' . $request->query->getInt('page'));
+  }
+
+}
+

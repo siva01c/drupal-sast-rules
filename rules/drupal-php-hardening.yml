@@ -131,6 +131,102 @@ rules:
                   metavariable: $TEXT
                   regex: '(?s)^"[^"]*\$[A-Za-z_{]'
 
+  - id: drupal-open-redirect-numeric-host
+    languages: [php]
+    severity: ERROR
+    message: >-
+      A number, or a string of letters and digits, is placed right after `//`, `://` or `@` in
+      the target of a TrustedRedirectResponse, which allows external hosts. That position is the
+      host: the decimal form of an IPv4 address (`//3232235777` is 192.168.1.1) or a single-label
+      name (`//localhost`) sends the visitor to a host of the caller's choice, although the value
+      passed an integer cast or a typed getter. Put the number in the path or the query of a
+      fixed URL (`'/node/' . (int) $id`), or redirect to a route.
+    metadata:
+      category: security
+      asvs: ["V3.7.2"]
+      cwe: ["CWE-601: URL Redirection to Untrusted Site ('Open Redirect')"]
+      owasp: ["A01:2021 - Broken Access Control"]
+      confidence: MEDIUM
+      triage: >-
+        True positive when the number or the name comes from the request or a form. False
+        positive when it is a constant or configuration the visitor cannot change (a port is
+        not written this way: after `//` the value is the host). The taint rule
+        drupal-open-redirect-from-request treats an integer cast and the typed getters
+        (getInt(), getDigits(), getAlnum(), ...) as clean, because in the path or the query a
+        number cannot name a host; this rule covers the one position where it can. A value in a
+        variable is followed only when it is assigned in the same function; an interpolated
+        string ("//{$id}") is not seen.
+      references:
+        - https://www.drupal.org/node/2023537
+    patterns:
+      - pattern-either:
+          # The value written in the target.
+          - patterns:
+              - pattern-either:
+                  - pattern: new TrustedRedirectResponse(<... "=~/(\/\/|:\/\/|@)$/" . $NUM ...>, ...)
+                  - pattern: new \Drupal\Core\Routing\TrustedRedirectResponse(<... "=~/(\/\/|:\/\/|@)$/" . $NUM ...>, ...)
+              - metavariable-pattern:
+                  metavariable: $NUM
+                  pattern-either:
+                    - pattern: (int) $X
+                    - pattern: intval(...)
+                    - pattern: $BAG->getInt(...)
+                    - pattern: $BAG->getDigits(...)
+                    - pattern: $BAG->getAlnum(...)
+                    - pattern: $BAG->getAlpha(...)
+                    - pattern: $BAG->filter(...)
+          # The same value assigned to a variable first, in the same function.
+          - patterns:
+              - pattern-inside: |
+                  $NUM = (int) $X;
+                  ...
+              - pattern-either:
+                  - pattern: new TrustedRedirectResponse(<... "=~/(\/\/|:\/\/|@)$/" . $NUM ...>, ...)
+                  - pattern: new \Drupal\Core\Routing\TrustedRedirectResponse(<... "=~/(\/\/|:\/\/|@)$/" . $NUM ...>, ...)
+          - patterns:
+              - pattern-inside: |
+                  $NUM = intval(...);
+                  ...
+              - pattern-either:
+                  - pattern: new TrustedRedirectResponse(<... "=~/(\/\/|:\/\/|@)$/" . $NUM ...>, ...)
+                  - pattern: new \Drupal\Core\Routing\TrustedRedirectResponse(<... "=~/(\/\/|:\/\/|@)$/" . $NUM ...>, ...)
+          - patterns:
+              - pattern-inside: |
+                  $NUM = $BAG->getInt(...);
+                  ...
+              - pattern-either:
+                  - pattern: new TrustedRedirectResponse(<... "=~/(\/\/|:\/\/|@)$/" . $NUM ...>, ...)
+                  - pattern: new \Drupal\Core\Routing\TrustedRedirectResponse(<... "=~/(\/\/|:\/\/|@)$/" . $NUM ...>, ...)
+          - patterns:
+              - pattern-inside: |
+                  $NUM = $BAG->getDigits(...);
+                  ...
+              - pattern-either:
+                  - pattern: new TrustedRedirectResponse(<... "=~/(\/\/|:\/\/|@)$/" . $NUM ...>, ...)
+                  - pattern: new \Drupal\Core\Routing\TrustedRedirectResponse(<... "=~/(\/\/|:\/\/|@)$/" . $NUM ...>, ...)
+          - patterns:
+              - pattern-inside: |
+                  $NUM = $BAG->getAlnum(...);
+                  ...
+              - pattern-either:
+                  - pattern: new TrustedRedirectResponse(<... "=~/(\/\/|:\/\/|@)$/" . $NUM ...>, ...)
+                  - pattern: new \Drupal\Core\Routing\TrustedRedirectResponse(<... "=~/(\/\/|:\/\/|@)$/" . $NUM ...>, ...)
+          - patterns:
+              - pattern-inside: |
+                  $NUM = $BAG->getAlpha(...);
+                  ...
+              - pattern-either:
+                  - pattern: new TrustedRedirectResponse(<... "=~/(\/\/|:\/\/|@)$/" . $NUM ...>, ...)
+                  - pattern: new \Drupal\Core\Routing\TrustedRedirectResponse(<... "=~/(\/\/|:\/\/|@)$/" . $NUM ...>, ...)
+          - patterns:
+              - pattern-inside: |
+                  $NUM = $BAG->filter(...);
+                  ...
+              - pattern-either:
+                  - pattern: new TrustedRedirectResponse(<... "=~/(\/\/|:\/\/|@)$/" . $NUM ...>, ...)
+                  - pattern: new \Drupal\Core\Routing\TrustedRedirectResponse(<... "=~/(\/\/|:\/\/|@)$/" . $NUM ...>, ...)
+      - focus-metavariable: $NUM
+
   - id: drupal-tls-verification-disabled
     languages: [php]
     severity: WARNING

@@ -4,7 +4,7 @@ Static-analysis rules for Drupal 10, 11 and 12 custom code, for [Opengrep](https
 and Semgrep CE (the rule syntax is the same), with ready-to-copy CI jobs for GitHub Actions and
 GitLab CI.
 
-- **43 rules** for custom PHP, `*.routing.yml`, Twig and JavaScript: unsafe queries and output,
+- **44 rules** for custom PHP, `*.routing.yml`, Twig and JavaScript: unsafe queries and output,
   request input reaching redirects, SQL, file paths, HTTP requests and HTMX scripts, missing CSRF and access
   checks on routes (in `*.routing.yml` and in `#[Route]` attributes, Drupal 11.4+), upload validators that allow every extension, weak randomness for secrets,
   disabled protections (the form token included) and information disclosure, DOM XSS from the
@@ -122,7 +122,7 @@ that fails because of non-ASCII text usually needs no entry: see [Limits](#limit
 | File | Language | Rules |
 | --- | --- | --- |
 | `rules/drupal-php.yml` | PHP | SQL built by concatenation, `#markup` and `Markup::create()` with variables, superglobals (`$_SERVER` included), static `\Drupal::` calls in DI classes, debug output |
-| `rules/drupal-php-hardening.yml` | PHP | `accessCheck(FALSE)`, `unserialize()` without `allowed_classes`, exception messages in responses and messenger output, `t()` with built strings, disabled TLS verification, `#token` set to FALSE on a form, shell commands and `eval()` with variables, `inline_template` from a variable, upload validators that allow every extension, weak randomness (`mt_rand()`, `uniqid()`, ...) for tokens and passwords, HTTP requests to variable URLs and access checkers that always allow (audit) |
+| `rules/drupal-php-hardening.yml` | PHP | `accessCheck(FALSE)`, `unserialize()` without `allowed_classes`, exception messages in responses and messenger output, `t()` with built strings, disabled TLS verification, a number or a letters-and-digits value as the host of a TrustedRedirectResponse (`'//' . (int) $ip`), `#token` set to FALSE on a form, shell commands and `eval()` with variables, `inline_template` from a variable, upload validators that allow every extension, weak randomness (`mt_rand()`, `uniqid()`, ...) for tokens and passwords, HTTP requests to variable URLs and access checkers that always allow (audit) |
 | `rules/drupal-php-taint.yml` | PHP, taint | request input, HTMX request headers and submitted form values to `TrustedRedirectResponse`, raw SQL (`having()`, join conditions and update `expression()` included), the operator of `condition()` / `havingCondition()` / `conditionAggregate()` and the function of aggregate entity queries, HTTP request URLs, `#markup` / `#prefix` / `#suffix` / `#children`, the text of `t()`, file paths, the HTMX attributes that run as JavaScript (`Htmx::on()`, `trigger()` filters, `confirm()`); the field of `condition()`, `havingCondition()`, `conditionAggregate()`, `aggregate()`, `isNull()`, `exists()` and their variants, the sort field of `orderBy()`, `sort()`, `sortAggregate()` and the columns of `fields()` / `addField()` (audit) |
 | `rules/drupal-routing.yml` | `*.routing.yml` | route without an access requirement, POST/PUT/PATCH/DELETE without CSRF requirement, `_access: 'TRUE'` on `/admin` paths and on state-changing methods |
 | `rules/drupal-php-routes.yml` | PHP (route attributes) | the routing checks for routes declared with `#[Route(...)]` (Drupal 11.4+; Drupal's and Symfony's attribute, on methods, form classes and invokable controllers): no access requirement, POST/PUT/PATCH/DELETE without CSRF requirement (also with cookie `_auth`), `_access: 'TRUE'` on `/admin` paths and on state-changing methods |
@@ -313,7 +313,7 @@ Things that cost time here:
   template is not covered. A `confirm()` message written in the call that starts with fixed
   text (`'Delete ' . $title`, `"Delete {$title}?"`) is not reported, as htmx 4 runs only a message
   that starts with `js:` or `javascript:` (case-sensitive, not trimmed); fixed text that
-  could still grow into `js:` / `javascript:` (`'j'`, `'js'`, `'jav...'` before the input) is still reported, and so is any message set with the `APPEND`
+  could still grow into `js:` / `javascript:` (`'j'`, `'js'`, `'js:'`, `'jav...'` before the input) is still reported, and so is any message set with the `APPEND`
   modifier. The request methods (`get()`, `post()`, ..., `action()`) are not sinks: htmx 4
   runs a request URL that starts with `js:`, but a Drupal `Url` does not render as one
   (`Url::fromUri('js:...')` makes `toString()` throw, see the rule's comments). Input passed

@@ -805,15 +805,17 @@ class RedirectCastFixture {
     return new TrustedRedirectResponse('https://example.com/node/' . intval($request->query->get('id')) . '/edit');
   }
 
-  // The decimal form of an IPv4 address is a host: a number right after where a host starts.
-  public function goHost($request) {
-    // ruleid: drupal-open-redirect-from-request
-    $a = new TrustedRedirectResponse('//' . (int) $request->query->get('ip'));
-    // ruleid: drupal-open-redirect-from-request
-    $b = new TrustedRedirectResponse('https://' . intval($request->query->get('ip')));
-    // ruleid: drupal-open-redirect-from-request
-    $c = new TrustedRedirectResponse('https://user@' . (int) $request->query->get('ip'));
-    // ruleid: drupal-open-redirect-from-request
+  // A cast cleans the value for this rule wherever it stands; a number in the host position is
+  // drupal-open-redirect-numeric-host (drupal-php-hardening.yml).
+  public function goStored($request) {
+    $id = (int) $request->query->get('id');
+    // ok: drupal-open-redirect-from-request
+    $a = new TrustedRedirectResponse('/node/' . $id);
+    // ok: drupal-open-redirect-from-request
+    $b = new TrustedRedirectResponse('/node/' . (int) $request->query->get('nid') . '/revisions/' . (int) $request->query->get('vid'));
+    // ok: drupal-open-redirect-from-request
+    $c = new TrustedRedirectResponse(sprintf('/node/%d', (int) $request->query->get('nid')));
+    // ok: drupal-open-redirect-from-request
     return new TrustedRedirectResponse((int) $request->query->get('ip') . '/x');
   }
 
