@@ -228,7 +228,11 @@ measure your own project before scheduling it.
    `scripts/check-twig-fixture.py`).
 3. `scripts/test-rules.sh` (local `semgrep` or the pinned Docker image), and the same fixtures
    on Opengrep: `scripts/test-rules.sh --engine opengrep`. Then regenerate the catalog:
-   `python3 scripts/gen-rules-doc.py > docs/rules.md`.
+   `python3 scripts/gen-rules-doc.py > docs/rules.md`. Each taint rule in
+   `rules/drupal-php-taint.yml` carries its own copy of the sources and the shared sanitizers
+   (YAML anchors do not survive a merge of rule files): change a source in every rule.
+   `test-rules.sh` runs `scripts/check-taint-sources.py`, which fails when the copies differ
+   beyond the differences it lists with their reason.
 4. After a change to `scripts/scan.sh` or `scripts/vendor.sh`: `scripts/test-scripts.sh`
    (commit first; `vendor.sh` refuses an uncommitted tree).
 
@@ -306,7 +310,14 @@ Things that cost time here:
   `Htmx::createFromRenderArray()`, a name containing `htmx`) or a variable assigned from one in
   the same function; an `Htmx` object passed in under another name is not checked. A script
   string in a render array's `#attributes` (`'data-hx-on:click' => $value`) or in a Twig
-  template is not covered.
+  template is not covered. A `confirm()` message written in the call that starts with fixed
+  text (`'Delete ' . $title`, `"Delete {$title}?"`) is not reported, as htmx 4 runs only a message
+  that starts with `js:` or `javascript:` (case-sensitive, not trimmed); fixed text that
+  starts with a lower-case `j` is still reported, and so is any message set with the `APPEND`
+  modifier. The request methods (`get()`, `post()`, ..., `action()`) are not sinks: htmx 4
+  runs a request URL that starts with `js:`, but a Drupal `Url` does not render as one
+  (`Url::fromUri('js:...')` makes `toString()` throw, see the rule's comments). Input passed
+  as a routed `Url`'s `base_url` option, which is written out as it is, is not followed.
 - The JavaScript taint rules follow a value inside one function and the callbacks written in
   it. A value stored on an object in one behavior and read in another, or passed through a
   helper defined elsewhere, is not followed. jQuery's `.append()`, `.prepend()`, `.after()`,

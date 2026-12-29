@@ -277,9 +277,11 @@ rules:
               _access: 'TRUE'
               ...
             ...
+      # Symfony's Route::setPath() stores '/' . ltrim(trim($path), '/'), so `admin/x`,
+      # `//admin/x` and ` /admin ` are /admin routes too.
       - metavariable-regex:
           metavariable: $PATH
-          regex: '^[''"]?/admin(/|[''"]?$)'
+          regex: '^[''"]?\s*/*admin(/|\s*[''"]?$)'
 
   - id: drupal-route-public-state-changing
     languages: [yaml]

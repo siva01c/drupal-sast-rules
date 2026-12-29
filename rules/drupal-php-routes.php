@@ -515,6 +515,31 @@ class PublicController extends ControllerBase {
     return [];
   }
 
+  // Symfony adds the leading slash: these are /admin routes too.
+  // ruleid: drupal-route-public-access-on-admin-path-attribute
+  #[Route(path: 'admin/fixture/no-slash', name: 'fixture.public_admin_no_slash', requirements: ['_access' => 'TRUE'])]
+  public function publicAdminNoSlash() {
+    return [];
+  }
+
+  // ruleid: drupal-route-public-access-on-admin-path-attribute
+  #[Route("admin", "fixture.public_admin_no_slash_root", ["_access" => "TRUE"])]
+  public function publicAdminNoSlashRoot() {
+    return [];
+  }
+
+  // ruleid: drupal-route-public-access-on-admin-path-attribute
+  #[Route(path: ' //admin/fixture/spaces', name: 'fixture.public_admin_spaces', requirements: ['_access' => 'TRUE'])]
+  public function publicAdminSpaces() {
+    return [];
+  }
+
+  // ok: drupal-route-public-access-on-admin-path-attribute
+  #[Route(path: 'administrator/fixture', name: 'fixture.administrator_no_slash', requirements: ['_access' => 'TRUE'])]
+  public function notAdminNoSlash() {
+    return [];
+  }
+
   // ok: drupal-route-public-access-on-admin-path-attribute
   #[Route(path: '/administrator/fixture', name: 'fixture.administrator', requirements: ['_access' => 'TRUE'])]
   public function notAdmin() {

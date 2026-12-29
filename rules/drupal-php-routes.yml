@@ -307,7 +307,9 @@ rules:
         /admin (rare). Anything that shows or changes site data is a finding. On a controller
         class the attribute sets the path prefix and requirements of every method route. Only
         a path and `_access` written on the same attribute are seen: a `/admin` prefix on the
-        class's Route attribute with `_access` on a method (or the reverse) is not reported.
+        class's Route attribute with `_access` on a method (or the reverse) is not reported,
+        and a method's path is judged without the class's prefix (under a `/shop` prefix,
+        `/admin/x` is `/shop/admin/x` and `admin/x` is `/shopadmin/x`: false positives).
       references:
         - https://www.drupal.org/docs/drupal-apis/routing-system/access-checking-on-routes
     patterns:
@@ -315,10 +317,11 @@ rules:
       - metavariable-regex:
           metavariable: $ATTR
           regex: '^\\?(\w+\\)*([A-Z]\w*)?Route(Attribute)?$'
-      # The path is the first argument, named or not.
+      # The path is the first argument, named or not. Symfony's Route::setPath() stores
+      # '/' . ltrim(trim($path), '/'), so `admin/x` and `//admin/x` are /admin routes too.
       - pattern-either:
-          - pattern: '$ATTR(..., path: "=~/^\/admin(\/|$)/", ...)'
-          - pattern: '$ATTR("=~/^\/admin(\/|$)/", ...)'
+          - pattern: '$ATTR(..., path: "=~/^\s*\/*admin(\/|\s*$)/", ...)'
+          - pattern: '$ATTR("=~/^\s*\/*admin(\/|\s*$)/", ...)'
       - pattern-either:
           - pattern: '$ATTR(..., requirements: [..., "_access" => "TRUE", ...], ...)'
           - pattern: '$ATTR($PATH, $NAME, [..., "_access" => "TRUE", ...], ...)'

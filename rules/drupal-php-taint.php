@@ -715,6 +715,65 @@ class TaintHtmxForm extends FormBase {
     $dialog->confirm($code);
   }
 
+  // confirm(): htmx 4 runs the message only when it starts with `js:` or `javascript:`
+  // (case-sensitive, not trimmed). Fixed text in front that cannot start either keeps it text.
+  public function htmxConfirm(array &$form, Request $request, FormStateInterface $form_state) {
+    $code = $request->query->get('code');
+    // ok: drupal-htmx-js-from-request
+    (new Htmx())->confirm('Delete ' . $form_state->getValue('title') . '?')->applyTo($form['a']);
+    // ok: drupal-htmx-js-from-request
+    (new Htmx())->confirm("Delete {$form_state->getValue('title')}?")->applyTo($form['b']);
+    // ok: drupal-htmx-js-from-request
+    (new Htmx())->confirm("Delete $code?", Htmx::INHERITED)->applyTo($form['c']);
+    // ok: drupal-htmx-js-from-request
+    (new Htmx())->confirm(' js:' . $code)->applyTo($form['d']);
+    // ok: drupal-htmx-js-from-request
+    (new Htmx())->confirm('JS:' . $code)->applyTo($form['e']);
+    // ok: drupal-htmx-js-from-request
+    (new Htmx())->confirm('jsx ' . $code)->applyTo($form['f']);
+    $hx = new Htmx();
+    // ok: drupal-htmx-js-from-request
+    $hx->confirm('Remove ' . $code, Htmx::NO_MODIFIER);
+    // Fixed text that can still begin `js:` or `javascript:`, or none at all.
+    // ruleid: drupal-htmx-js-from-request
+    (new Htmx())->confirm($form_state->getValue('title'))->applyTo($form['g']);
+    // ruleid: drupal-htmx-js-from-request
+    (new Htmx())->confirm('j' . $code)->applyTo($form['h']);
+    // ruleid: drupal-htmx-js-from-request
+    (new Htmx())->confirm('js' . $code)->applyTo($form['i']);
+    // ruleid: drupal-htmx-js-from-request
+    (new Htmx())->confirm('java' . $code)->applyTo($form['j']);
+    // ruleid: drupal-htmx-js-from-request
+    (new Htmx())->confirm('' . $code)->applyTo($form['k']);
+    // ruleid: drupal-htmx-js-from-request
+    (new Htmx())->confirm('js:' . $code)->applyTo($form['l']);
+    // ruleid: drupal-htmx-js-from-request
+    (new Htmx())->confirm("j{$code}")->applyTo($form['m']);
+    // ruleid: drupal-htmx-js-from-request
+    (new Htmx())->confirm("\x6As:" . $code)->applyTo($form['n']);
+    // ruleid: drupal-htmx-js-from-request
+    (new Htmx())->confirm($code . ' will be deleted')->applyTo($form['o']);
+    // ruleid: drupal-htmx-js-from-request
+    (new Htmx())->confirm($code . 'Delete ' . $code)->applyTo($form['p']);
+    // ruleid: drupal-htmx-js-from-request
+    (new Htmx())->confirm('Delete ' ? 'x' : $code)->applyTo($form['q']);
+    // Fixed text further inside the message, or a message built in a variable first.
+    // ruleid: drupal-htmx-js-from-request
+    (new Htmx())->confirm($code ?: 'Delete ' . $code)->applyTo($form['s']);
+    // ruleid: drupal-htmx-js-from-request
+    (new Htmx())->confirm($code . ('Delete ' . $code))->applyTo($form['t']);
+    // ruleid: drupal-htmx-js-from-request
+    (new Htmx())->confirm($code . "Delete {$code}")->applyTo($form['u']);
+    $message = 'Delete ' . $code;
+    // ruleid: drupal-htmx-js-from-request
+    $hx->confirm($message);
+    // APPEND puts the message after the parent's hx-confirm, which may be a script.
+    // ruleid: drupal-htmx-js-from-request
+    (new Htmx())->confirm('Delete ' . $code, Htmx::APPEND)->applyTo($form['r']);
+    // ruleid: drupal-htmx-js-from-request
+    $hx->confirm('Remove ' . $code, $modifiers);
+  }
+
 }
 
 // Raw route parameters through the route match are input too.
@@ -729,6 +788,16 @@ class RawRouteParameterFixture {
     $raw = $this->routeMatch->getRawParameters();
     // ruleid: drupal-sqli-from-request
     return $this->database->query("SELECT 1 FROM {t} WHERE a = '" . $raw->get('slug') . "'");
+  }
+
+}
+
+// An integer cast in a redirect target cannot name another host.
+class RedirectCastFixture {
+
+  public function go($request) {
+    // ok: drupal-open-redirect-from-request
+    return new TrustedRedirectResponse('/node/' . (int) $request->query->get('id'));
   }
 
 }

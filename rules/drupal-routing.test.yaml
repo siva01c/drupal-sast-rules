@@ -125,6 +125,47 @@ fixture.public_admin:
   requirements:
     _access: 'TRUE'
 
+# Symfony adds the leading slash: these are /admin routes too.
+# ruleid: drupal-route-public-access-on-admin-path
+fixture.public_admin_no_slash:
+  path: 'admin/fixture/no-slash'
+  defaults:
+    _controller: '\Drupal\fixture\Controller\ReportController::build'
+  requirements:
+    _access: 'TRUE'
+
+# ruleid: drupal-route-public-access-on-admin-path
+fixture.public_admin_plain:
+  path: admin/fixture/plain
+  defaults:
+    _controller: '\Drupal\fixture\Controller\ReportController::build'
+  requirements:
+    _access: 'TRUE'
+
+# ruleid: drupal-route-public-access-on-admin-path
+fixture.public_admin_double_quoted:
+  path: "admin"
+  defaults:
+    _controller: '\Drupal\fixture\Controller\ReportController::build'
+  requirements:
+    _access: 'TRUE'
+
+# ruleid: drupal-route-public-access-on-admin-path
+fixture.public_admin_spaces:
+  path: ' //admin/fixture/spaces'
+  defaults:
+    _controller: '\Drupal\fixture\Controller\ReportController::build'
+  requirements:
+    _access: 'TRUE'
+
+# ok: drupal-route-public-access-on-admin-path
+fixture.public_administrator:
+  path: 'administrator/fixture'
+  defaults:
+    _controller: '\Drupal\fixture\Controller\ReportController::build'
+  requirements:
+    _access: 'TRUE'
+
 # ruleid: drupal-route-public-state-changing, drupal-route-state-changing-without-csrf
 fixture.public_post:
   path: '/api/fixture/import'
