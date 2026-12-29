@@ -1,0 +1,184 @@
+# Custom Semgrep rule for Drupal *.routing.yml files: state-changing routes reached by GET.
+#
+# drupal-route-state-changing-without-csrf (rules/drupal-routing.yml) only looks at routes that
+# list POST, PUT, PATCH or DELETE in `methods:`. A route without `methods:` accepts every
+# method, GET included, and a controller behind a GET link that deletes or publishes
+# something is the classic CSRF case: a link or a redirect from another site is enough, and
+# SameSite=Lax cookies are sent on such a top-level GET. This rule finds such routes by a
+# state-changing word in the path or the route name.
+#
+# A route is recognised by having both `path` and `defaults`, and the rule is limited to
+# `*.routing.yml` files. `metadata.asvs` holds requirement IDs of OWASP ASVS 5.0.0.
+#
+# Tests: rules/drupal-routing-get.test.yaml holds `ruleid:` / `ok:` fixtures.
+#   semgrep --test rules/
+
+rules:
+  - id: drupal-route-get-state-changing-without-csrf
+    languages: [yaml]
+    severity: WARNING
+    message: >-
+      Route $ROUTE looks state-changing (a word such as delete, publish or reset in its path
+      or name), is served by a controller, accepts GET and has no CSRF token requirement.
+      Another site can make a logged-in user's browser open the link: a SameSite=Lax session
+      cookie is still sent when a link or a redirect opens the page (a top-level GET), and a
+      SameSite=None cookie even with an image tag. Add `_csrf_token: 'TRUE'` and build the
+      link with Url / Link so it carries the token, or use a confirmation form (`_form` /
+      `_entity_form`) and change state on POST only. `_csrf_request_header_token` does not
+      help here: it is not checked for GET and HEAD requests, so either use `_csrf_token` or
+      limit the route to POST, PUT, PATCH or DELETE.
+    metadata:
+      category: security
+      asvs: ["V3.5.1"]
+      cwe: ["CWE-352: Cross-Site Request Forgery (CSRF)"]
+      owasp: ["A01:2021 - Broken Access Control"]
+      confidence: MEDIUM
+      triage: >-
+        True positive when the controller changes data (deletes, saves, sends, flushes) when
+        the route is opened, and the route is reachable with a session cookie. False
+        positive when the controller only shows a page (a list called `archive`, a
+        confirmation page that posts a form, a redirect kept for an old path), when it
+        checks a token itself, or when it is a return URL that another service sends the
+        browser to by design (an offsite payment's cancel page). Not reported: a path with a
+        parameter that is a secret (`{hash}`, `{hashed_pass}`, `{token}` or `{signature}` as
+        the whole name; a one-time link sent by email works as its own token), routes only
+        for anonymous users (`_user_is_logged_in: 'FALSE'`), routes that list POST, PUT,
+        PATCH or DELETE (drupal-route-state-changing-without-csrf), form routes, and routes
+        whose `options: _auth` does not list `cookie` (key or token authentication, as in
+        the companion rules). A `_csrf_request_header_token` requirement does not suppress a
+        finding: core skips that check for GET and HEAD. The words are matched as whole
+        parts of the path or of the route name after its first dot (the module), separated
+        by `/`, `.`, `_` or `-` (`/item/{id}/delete`, `mymodule.item_delete`); a controller
+        that changes state behind a neutral name is not found.
+      references:
+        - https://www.drupal.org/node/2133117
+        - https://owasp.org/www-community/attacks/csrf
+    # Route files only: other YAML (a view's config has `path` and `defaults` too) is not a route.
+    # The second entry is this rule's own fixture.
+    paths:
+      include:
+        - "*.routing.yml"
+        - "drupal-routing-get.test.yaml"
+    patterns:
+      # GET is accepted: no `methods:` key (every method), or only GET / HEAD.
+      - pattern-either:
+          - patterns:
+              - pattern: |
+                  $ROUTE:
+                    ...
+                    path: $PATH
+                    ...
+              - pattern-not: |
+                  $ROUTE:
+                    ...
+                    methods: $METHODS
+                    ...
+          - patterns:
+              - pattern-either:
+                  - pattern: |
+                      $ROUTE:
+                        ...
+                        path: $PATH
+                        ...
+                        methods: [$METHOD]
+                        ...
+                  - pattern: |
+                      $ROUTE:
+                        ...
+                        path: $PATH
+                        ...
+                        methods: $METHOD
+                        ...
+              - metavariable-regex:
+                  metavariable: $METHOD
+                  regex: '(?i)^[''"]?(GET|HEAD)[''"]?$'
+          - patterns:
+              - pattern: |
+                  $ROUTE:
+                    ...
+                    path: $PATH
+                    ...
+                    methods: [$METHOD, $OTHER]
+                    ...
+              - metavariable-regex:
+                  metavariable: $METHOD
+                  regex: '(?i)^[''"]?(GET|HEAD)[''"]?$'
+              - metavariable-regex:
+                  metavariable: $OTHER
+                  regex: '(?i)^[''"]?(GET|HEAD)[''"]?$'
+      # A controller: form routes carry the form token and change state on submit.
+      - pattern: |
+          $ROUTE:
+            ...
+            defaults:
+              ...
+              _controller: $CONTROLLER
+              ...
+            ...
+      # A state-changing word as a whole part of the path or of the route name. The first part of
+      # the name is the module (`mymodule_sync.orders`), not an action.
+      - pattern-either:
+          - patterns:
+              - pattern: |
+                  $ROUTE:
+                    ...
+                    path: $PATH
+                    ...
+              - metavariable-regex:
+                  metavariable: $PATH
+                  regex: '(?i)^[''"]?\s*(.*[/._-])?(delete|remove|reset|publish|unpublish|approve|reject|enable|disable|toggle|cancel|clear|flush|purge|revoke|unblock|activate|deactivate|archive|unarchive|restore|install|uninstall|subscribe|unsubscribe|flag|unflag|vote|regenerate|rebuild|import|execute|run|trigger|lock|unlock|promote|demote|duplicate|clone|accept|decline|logout|empty|truncate|send|resend|refresh|invalidate)([/._-].*)?[''"]?\s*$'
+          - patterns:
+              - pattern: |
+                  $ROUTE:
+                    ...
+              - metavariable-regex:
+                  metavariable: $ROUTE
+                  regex: '(?i)^[^.]+\.(.*[._-])?(delete|remove|reset|publish|unpublish|approve|reject|enable|disable|toggle|cancel|clear|flush|purge|revoke|unblock|activate|deactivate|archive|unarchive|restore|install|uninstall|subscribe|unsubscribe|flag|unflag|vote|regenerate|rebuild|import|execute|run|trigger|lock|unlock|promote|demote|duplicate|clone|accept|decline|logout|empty|truncate|send|resend|refresh|invalidate)([._-].*)?$'
+      - pattern-not-inside: |
+          $ROUTE:
+            ...
+            requirements:
+              ...
+              _csrf_token: $VALUE
+              ...
+            ...
+      # `_csrf_request_header_token` is not listed: CsrfRequestHeaderAccessCheck allows GET,
+      # HEAD, OPTIONS and TRACE without a token, so it does not protect a GET route.
+      # Key or token authentication (`options: _auth` without `cookie`) is not CSRF-prone; a
+      # provider list that includes `cookie` still accepts the session.
+      - pattern-either:
+          - patterns:
+              - pattern: |
+                  $ROUTE:
+                    ...
+              - pattern-not: |
+                  $ROUTE:
+                    ...
+                    options:
+                      ...
+                      _auth: $AUTH
+                      ...
+                    ...
+          - pattern: |
+              $ROUTE:
+                ...
+                options:
+                  ...
+                  _auth: [..., cookie, ...]
+                  ...
+                ...
+      # Only for anonymous users: there is no session to ride on.
+      - pattern-not-inside: |
+          $ROUTE:
+            ...
+            requirements:
+              ...
+              _user_is_logged_in: 'FALSE'
+              ...
+            ...
+      # A secret in the path works as the token: a one-time link with a hash sent by email
+      # (core's user.reset uses `{hash}`, user.cancel_confirm `{hashed_pass}`). Whole parameter
+      # names only: `{token_id}` or `{hashtag}` is not a secret.
+      - metavariable-regex:
+          metavariable: $PATH
+          regex: '(?i)^(?!.*\{(hash|hashed_pass|token|signature)\})'

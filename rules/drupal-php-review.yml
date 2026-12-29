@@ -1,0 +1,298 @@
+# Review rules for Drupal 10/11/12 custom PHP: code that works, passes its tests and still
+# shows more than it should (node listings that include unpublished content) or keeps text out
+# of the translation and escaping path (t() with text that is not a string literal). They look
+# at one function at a time; see each rule's triage note for what that misses.
+#
+# Every rule has `metadata.triage`: what to check before calling a finding a true positive.
+# `metadata.confidence` is how likely a finding is real without that check.
+#
+# Tests: rules/drupal-php-review.php holds `ruleid:` / `ok:` fixtures.
+#   semgrep --test rules/
+
+rules:
+  - id: drupal-node-query-without-status-condition
+    languages: [php]
+    severity: WARNING
+    message: >-
+      This node entity query checks access (`accessCheck(TRUE)`) but has no condition that
+      keeps published nodes only. Node access does not filter unpublished nodes by itself:
+      node_query_node_access_alter() leaves the query unchanged when no module implements
+      hook_node_grants() (a site without a node access module) or when the user has a global
+      view grant, so unpublished nodes are returned. Add `->condition('status',
+      NodeInterface::PUBLISHED)` to anything listed for users who may not see unpublished
+      content.
+    metadata:
+      category: security
+      asvs: ["V8.2.2"]
+      cwe: ["CWE-285: Improper Authorization"]
+      owasp: ["A01:2021 - Broken Access Control"]
+      confidence: MEDIUM
+      triage: >-
+        True positive when the node IDs, titles or counts reach a page, a block, an API
+        response or a feed for users without `view any unpublished content` (or without the
+        content moderation permissions of the site). False positive in an administration
+        listing, in a lookup that must see unpublished nodes too (a uniqueness check, a
+        cleanup job, a reference to one's own drafts) and when the published condition is
+        added in another method or through another variable (a condition group built on its
+        own and added with `$query->condition($group)`). Only a published value exempts the
+        query: `status` of 1, '1', TRUE or a `PUBLISHED` constant, or a `moderation_state`
+        of 'published', on the chain that starts with the query or on the variable it is
+        assigned to. Limits: the operator is not read (`condition('status', 1, '<>')`
+        exempts too), and a condition on a variable assigned before the node query in the
+        same function exempts it as well. The node storage is recognised by
+        `getStorage('node')` in the same expression or assigned in the same function, or by
+        a variable or property named `nodeStorage` / `node_storage`.
+      references:
+        - https://api.drupal.org/api/drupal/core%21modules%21node%21node.module/function/node_query_node_access_alter
+        - https://www.drupal.org/node/3201242
+    patterns:
+      # The query of node entities.
+      - pattern-either:
+          # A literal `\Drupal::` in a pattern matches nothing on Semgrep: bind the class.
+          - patterns:
+              - pattern-either:
+                  - pattern: $DRUPAL::entityQuery('node', ...)
+                  - pattern: $DRUPAL::entityQueryAggregate('node', ...)
+              - metavariable-regex:
+                  metavariable: $DRUPAL
+                  regex: (?i)^\\?drupal$
+          - pattern: $ETM->getStorage('node')->getQuery(...)
+          - pattern: $ETM->getStorage('node')->getAggregateQuery(...)
+          - patterns:
+              - pattern-either:
+                  - pattern: $STORAGE->getQuery(...)
+                  - pattern: $STORAGE->getAggregateQuery(...)
+              - metavariable-regex:
+                  metavariable: $STORAGE
+                  regex: (?i)^.*node_?storage(\(\))?$
+          - patterns:
+              - pattern-inside: |
+                  $STORAGE = $ETM->getStorage('node');
+                  ...
+              - pattern-either:
+                  - pattern: $STORAGE->getQuery(...)
+                  - pattern: $STORAGE->getAggregateQuery(...)
+      # ... with access checking on, in the same function: accessCheck(TRUE) or accessCheck()
+      # (TRUE is the default). accessCheck(FALSE) is drupal-entity-query-access-check-disabled's
+      # business. `TRUE` does not parse in a Semgrep pattern: match it by regex. The deep
+      # statement form also finds a call in a chain, a `return`, an `if`, a `foreach` or a closure.
+      - pattern-either:
+          - patterns:
+              - pattern-inside: |
+                  function $F(...) { ... <... $ACCESS_Q->accessCheck($ARG) ...>; ... }
+              - metavariable-regex:
+                  metavariable: $ARG
+                  regex: (?i)^true$
+          - pattern-inside: |
+              function $F(...) { ... <... $ACCESS_Q->accessCheck() ...>; ... }
+      # The revisions of one node (a revision overview), not a listing.
+      - pattern-not-inside: |
+          function $F(...) { ... <... $REVISION_Q->allRevisions() ...>; ... }
+      # ... and no condition that keeps published nodes only, on this query: in the chain that
+      # starts with it, or on the variable it is assigned to (also through a chain or a
+      # condition group made from that variable, `$query->orConditionGroup()->condition(...)`).
+      # A published value is 1, '1', TRUE or a `PUBLISHED` constant; `status` may carry a
+      # table alias; a `moderation_state` of 'published' counts too. `condition('status', 0)`
+      # or a status condition on another query does not exempt the query.
+      - pattern-not-inside: $STATUS_Q->condition("=~/^([A-Za-z0-9_]+\.)?status$/", 1, ...)
+      - pattern-not-inside: $STATUS_Q->condition("=~/^([A-Za-z0-9_]+\.)?status$/", true, ...)
+      - pattern-not-inside: $STATUS_Q->condition("=~/^([A-Za-z0-9_]+\.)?status$/", '1', ...)
+      - pattern-not-inside: $STATUS_Q->condition("=~/^([A-Za-z0-9_]+\.)?status$/", $CLASS::PUBLISHED, ...)
+      - pattern-not-inside: $STATUS_Q->condition("=~/^([A-Za-z0-9_]+\.)?moderation_state$/", 'published', ...)
+      - pattern-not-inside: |
+          $QUERY = $INIT;
+          ...
+          <... <... $QUERY ...>->condition("=~/^([A-Za-z0-9_]+\.)?status$/", 1, ...) ...>;
+      - pattern-not-inside: |
+          $QUERY = $INIT;
+          ...
+          <... <... $QUERY ...>->condition("=~/^([A-Za-z0-9_]+\.)?status$/", true, ...) ...>;
+      - pattern-not-inside: |
+          $QUERY = $INIT;
+          ...
+          <... <... $QUERY ...>->condition("=~/^([A-Za-z0-9_]+\.)?status$/", '1', ...) ...>;
+      - pattern-not-inside: |
+          $QUERY = $INIT;
+          ...
+          <... <... $QUERY ...>->condition("=~/^([A-Za-z0-9_]+\.)?status$/", $CLASS::PUBLISHED, ...) ...>;
+      - pattern-not-inside: |
+          $QUERY = $INIT;
+          ...
+          <... <... $QUERY ...>->condition("=~/^([A-Za-z0-9_]+\.)?moderation_state$/", 'published', ...) ...>;
+
+  - id: drupal-node-select-without-access-tag
+    languages: [php]
+    severity: INFO
+    message: >-
+      This database query reads the node tables directly, without the `node_access` tag and
+      without a condition that keeps published nodes only. Nothing filters it: unpublished nodes and nodes that a
+      node access module hides are returned to whoever sees the result. Use an entity query
+      with `accessCheck(TRUE)` and a status condition, or add `->addTag('node_access')` and
+      `->condition('n.status', 1)` to the select.
+    metadata:
+      category: security
+      asvs: ["V8.2.2"]
+      cwe: ["CWE-285: Improper Authorization"]
+      owasp: ["A01:2021 - Broken Access Control"]
+      confidence: MEDIUM
+      triage: >-
+        True positive when node IDs, titles or counts reach users who are not trusted
+        administrators. False positive in an update hook, a migration, a cron or queue
+        worker, a drush command or a statistic that does not reveal which nodes exist. The
+        tag or a published status condition (1, '1', TRUE or a `PUBLISHED` constant) must be
+        on this query: in the chain that starts with it or on the variable it is assigned
+        to. A tag or condition added in a helper method is not seen (a false positive); a
+        variable assigned before the select in the same function counts as well (a missed
+        finding). A select that has the `node_access` tag but no status condition is not
+        reported, although it has the gap described in
+        drupal-node-query-without-status-condition: the tag filters nothing when no module
+        implements hook_node_grants(). Only `node_field_data` and `node` as the base table
+        are recognised, not a join onto them.
+      references:
+        - https://api.drupal.org/api/drupal/core%21lib%21Drupal%21Core%21Database%21database.api.php/group/database/main
+        - https://api.drupal.org/api/drupal/core%21modules%21node%21node.module/function/node_query_node_access_alter
+    patterns:
+      - pattern-either:
+          - pattern: $DB->select('node_field_data', ...)
+          - pattern: $DB->select('node', ...)
+      # The `node_access` tag or a condition that keeps published nodes only, on this query: in
+      # the chain that starts with it or on the variable it is assigned to (see the rule above).
+      - pattern-not-inside: $STATUS_Q->addTag('node_access')
+      - pattern-not-inside: $STATUS_Q->condition("=~/^([A-Za-z0-9_]+\.)?status$/", 1, ...)
+      - pattern-not-inside: $STATUS_Q->condition("=~/^([A-Za-z0-9_]+\.)?status$/", true, ...)
+      - pattern-not-inside: $STATUS_Q->condition("=~/^([A-Za-z0-9_]+\.)?status$/", '1', ...)
+      - pattern-not-inside: $STATUS_Q->condition("=~/^([A-Za-z0-9_]+\.)?status$/", $CLASS::PUBLISHED, ...)
+      - pattern-not-inside: |
+          $QUERY = $INIT;
+          ...
+          <... <... $QUERY ...>->addTag('node_access') ...>;
+      - pattern-not-inside: |
+          $QUERY = $INIT;
+          ...
+          <... <... $QUERY ...>->condition("=~/^([A-Za-z0-9_]+\.)?status$/", 1, ...) ...>;
+      - pattern-not-inside: |
+          $QUERY = $INIT;
+          ...
+          <... <... $QUERY ...>->condition("=~/^([A-Za-z0-9_]+\.)?status$/", true, ...) ...>;
+      - pattern-not-inside: |
+          $QUERY = $INIT;
+          ...
+          <... <... $QUERY ...>->condition("=~/^([A-Za-z0-9_]+\.)?status$/", '1', ...) ...>;
+      - pattern-not-inside: |
+          $QUERY = $INIT;
+          ...
+          <... <... $QUERY ...>->condition("=~/^([A-Za-z0-9_]+\.)?status$/", $CLASS::PUBLISHED, ...) ...>;
+
+  - id: drupal-translation-string-not-literal
+    languages: [php]
+    severity: INFO
+    message: >-
+      The text passed to t(), TranslatableMarkup or formatPlural() is not a string literal.
+      The text itself is not escaped (only the placeholder values are), and string extraction
+      (potx, used for localize.drupal.org) only sees literals, so it is never translated. Pass a
+      literal with `@`, `%` or `:` placeholders, or translate the literal where it is defined.
+    metadata:
+      category: security
+      asvs: ["V1.2.1"]
+      cwe: ["CWE-79: Improper Neutralization of Input During Web Page Generation"]
+      owasp: ["A03:2021 - Injection"]
+      confidence: LOW
+      triage: >-
+        An audit rule. True positive when the text can come from a user, a field, a request
+        or a remote service: the result is markup, so it reaches the page as HTML even in
+        `#title` or an `html_tag` `#value`. Text from configuration (a block or widget
+        setting, a config entity's label) is the common case: HTML from whoever may edit
+        that configuration, and a string that config translation should handle. Otherwise it
+        is a translation bug (the string is missing from the interface translation): a
+        property or a parameter that only ever holds a literal (a plugin label, a message
+        passed by the caller), a class constant or a variable assigned a literal in the same
+        function (both engines treat these as literals and do not report them). Not reported
+        here: concatenation and interpolation (drupal-translation-string-built-at-runtime)
+        and a condition that picks one of two literals. Expect findings in framework code
+        that translates strings defined elsewhere (a t() wrapper, labels from YAML or info
+        files). A value read from the request and kept in a variable is reported by
+        drupal-translation-string-from-request as well.
+      references:
+        - https://www.drupal.org/docs/7/security/writing-secure-code/handling-text-in-a-secure-fashion
+    patterns:
+      - pattern-either:
+          # Each call with its own exclusions: a `pattern-not` removes the whole call, so a
+          # literal singular must not hide a variable plural of the same formatPlural() call.
+          # The plural is looked at only after a literal singular: a call with neither is
+          # reported once, at the singular. A condition that picks one of two literals
+          # (`$n ? 'Yes' : 'No'`) and a constant count as literals on both engines.
+          # Left to the existing t() rules, which report the same line: concatenation and
+          # interpolation in t() and TranslatableMarkup (drupal-translation-string-built-at-runtime),
+          # a request or form value read in t(), TranslatableMarkup or formatPlural()
+          # (drupal-translation-string-from-request). PluralTranslatableMarkup and the
+          # concatenation or interpolation in formatPlural() are reported here.
+          - patterns:
+              - pattern: $THIS->t($TEXT, ...)
+              - pattern-not: |
+                  $THIS->t("...", ...)
+              - pattern-not: |
+                  $THIS->t($A . $B, ...)
+              # Interpolation ("Hello $name") is drupal-translation-string-built-at-runtime's
+              # (the same regex as there; Semgrep binds an interpolated string whole).
+              - metavariable-regex:
+                  metavariable: $TEXT
+                  regex: '^(?!"[^"]*\$[A-Za-z_{])'
+              # A request or form value read in the call: drupal-translation-string-from-request.
+              - metavariable-regex:
+                  metavariable: $TEXT
+                  regex: '(?is)^(?!.*(\$_(GET|POST|REQUEST|COOKIE|SERVER)\b|->\s*(query|request|cookies|headers)\s*->|form_?state\s*->\s*(getValue|getValues|getUserInput)\s*\())'
+          - patterns:
+              - pattern: t($TEXT, ...)
+              - pattern-not: |
+                  t("...", ...)
+              - pattern-not: |
+                  t($A . $B, ...)
+              # Interpolation ("Hello $name") is drupal-translation-string-built-at-runtime's
+              # (the same regex as there; Semgrep binds an interpolated string whole).
+              - metavariable-regex:
+                  metavariable: $TEXT
+                  regex: '^(?!"[^"]*\$[A-Za-z_{])'
+              # A request or form value read in the call: drupal-translation-string-from-request.
+              - metavariable-regex:
+                  metavariable: $TEXT
+                  regex: '(?is)^(?!.*(\$_(GET|POST|REQUEST|COOKIE|SERVER)\b|->\s*(query|request|cookies|headers)\s*->|form_?state\s*->\s*(getValue|getValues|getUserInput)\s*\())'
+          - patterns:
+              - pattern: new TranslatableMarkup($TEXT, ...)
+              - pattern-not: |
+                  new TranslatableMarkup("...", ...)
+              - pattern-not: |
+                  new TranslatableMarkup($A . $B, ...)
+              # Interpolation ("Hello $name") is drupal-translation-string-built-at-runtime's
+              # (the same regex as there; Semgrep binds an interpolated string whole).
+              - metavariable-regex:
+                  metavariable: $TEXT
+                  regex: '^(?!"[^"]*\$[A-Za-z_{])'
+              # A request or form value read in the call: drupal-translation-string-from-request.
+              - metavariable-regex:
+                  metavariable: $TEXT
+                  regex: '(?is)^(?!.*(\$_(GET|POST|REQUEST|COOKIE|SERVER)\b|->\s*(query|request|cookies|headers)\s*->|form_?state\s*->\s*(getValue|getValues|getUserInput)\s*\())'
+          - patterns:
+              - pattern: new PluralTranslatableMarkup($COUNT, $TEXT, $PLURAL, ...)
+              - pattern-not: |
+                  new PluralTranslatableMarkup($COUNT, "...", $PLURAL, ...)
+          - patterns:
+              - pattern: new PluralTranslatableMarkup($COUNT, "...", $TEXT, ...)
+              - pattern-not: |
+                  new PluralTranslatableMarkup($COUNT, "...", "...", ...)
+          - patterns:
+              - pattern: $THIS->formatPlural($COUNT, $TEXT, $PLURAL, ...)
+              - pattern-not: |
+                  $THIS->formatPlural($COUNT, "...", $PLURAL, ...)
+              # A request or form value read in the call: drupal-translation-string-from-request.
+              - metavariable-regex:
+                  metavariable: $TEXT
+                  regex: '(?is)^(?!.*(\$_(GET|POST|REQUEST|COOKIE|SERVER)\b|->\s*(query|request|cookies|headers)\s*->|form_?state\s*->\s*(getValue|getValues|getUserInput)\s*\())'
+          - patterns:
+              - pattern: $THIS->formatPlural($COUNT, "...", $TEXT, ...)
+              - pattern-not: |
+                  $THIS->formatPlural($COUNT, "...", "...", ...)
+              # A request or form value read in the call: drupal-translation-string-from-request.
+              - metavariable-regex:
+                  metavariable: $TEXT
+                  regex: '(?is)^(?!.*(\$_(GET|POST|REQUEST|COOKIE|SERVER)\b|->\s*(query|request|cookies|headers)\s*->|form_?state\s*->\s*(getValue|getValues|getUserInput)\s*\())'
+      - focus-metavariable: $TEXT
