@@ -399,7 +399,7 @@ Things that cost time here:
   (delete, publish, reset, ...) is a whole part of its path, or of its name after the module: a
   controller that changes state behind a neutral name is not found. Routes with a secret path
   parameter (`{hash}`, `{hashed_pass}`, `{token}`, `{signature}`), routes only for anonymous
-  users and routes whose `_auth` does not list `cookie` are not reported.
+  users and routes whose `_auth` lists neither `cookie` nor `basic_auth` are not reported.
   `_csrf_request_header_token` does not exempt a GET route, as Drupal does not check it for GET
   and HEAD; a route that lists GET next to POST and requires only that token is reported too.
 - The node listing rules (`drupal-php-review.yml`) look for the published condition (`status`

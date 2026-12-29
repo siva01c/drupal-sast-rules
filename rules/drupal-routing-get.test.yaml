@@ -138,6 +138,17 @@ fixture.api_purge:
   options:
     _auth: ['key_auth']
 
+# Basic authentication: the browser resends cached credentials on a cross-site link.
+# ruleid: drupal-route-get-state-changing-without-csrf
+fixture.basic_auth_purge:
+  path: '/fixture/item/{id}/purge'
+  defaults:
+    _controller: '\Drupal\fixture\Controller\ItemController::purge'
+  requirements:
+    _permission: 'administer fixture'
+  options:
+    _auth: ['basic_auth']
+
 # Cookie authentication among the providers: the session is accepted.
 # ruleid: drupal-route-get-state-changing-without-csrf
 fixture.cookie_disable:

@@ -131,8 +131,9 @@ rules:
       This database query reads the node tables directly, without the `node_access` tag and
       without a condition that keeps published nodes only. Nothing filters it: unpublished nodes and nodes that a
       node access module hides are returned to whoever sees the result. Use an entity query
-      with `accessCheck(TRUE)` and a status condition, or add `->addTag('node_access')` and
-      `->condition('n.status', 1)` to the select.
+      with `accessCheck(TRUE)` and a status condition, or add `->addTag('node_access')` and a
+      published condition on `node_field_data` (`->condition('nfd.status', 1)`; the `node`
+      table has no `status` column) to the select.
     metadata:
       category: security
       asvs: ["V8.2.2"]

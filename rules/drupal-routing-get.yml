@@ -29,7 +29,7 @@ rules:
       limit the route to POST, PUT, PATCH or DELETE.
     metadata:
       category: security
-      asvs: ["V3.5.1"]
+      asvs: ["V3.5.1", "V3.5.3"]
       cwe: ["CWE-352: Cross-Site Request Forgery (CSRF)"]
       owasp: ["A01:2021 - Broken Access Control"]
       confidence: MEDIUM
@@ -45,8 +45,9 @@ rules:
         for anonymous users (`_user_is_logged_in: 'FALSE'`), routes that list POST, PUT,
         PATCH or DELETE (drupal-route-state-changing-without-csrf; one that also accepts GET
         or HEAD and requires `_csrf_request_header_token` is reported here), form routes, and routes
-        whose `options: _auth` does not list `cookie` (key or token authentication, as in
-        the companion rules). A `_csrf_request_header_token` requirement does not suppress a
+        whose `options: _auth` lists neither `cookie` nor `basic_auth` (key or token
+        authentication; unlike the companion rules, `basic_auth` is reported, as a browser
+        resends Basic credentials by itself). A `_csrf_request_header_token` requirement does not suppress a
         finding: core skips that check for GET and HEAD. The words are matched as whole
         parts of the path or of the route name after its first dot (the module), separated
         by `/`, `.`, `_` or `-` (`/item/{id}/delete`, `mymodule.item_delete`); a controller
@@ -167,8 +168,8 @@ rules:
             ...
       # `_csrf_request_header_token` is not listed: CsrfRequestHeaderAccessCheck allows GET,
       # HEAD, OPTIONS and TRACE without a token, so it does not protect a GET route.
-      # Key or token authentication (`options: _auth` without `cookie`) is not CSRF-prone; a
-      # provider list that includes `cookie` still accepts the session.
+      # Key or token authentication (`options: _auth` without `cookie` or `basic_auth`) is not
+      # CSRF-prone; a provider list that includes `cookie` still accepts the session.
       - pattern-either:
           - patterns:
               - pattern: |
@@ -188,6 +189,15 @@ rules:
                 options:
                   ...
                   _auth: [..., cookie, ...]
+                  ...
+                ...
+          # The browser resends cached Basic credentials on a cross-site request too.
+          - pattern: |
+              $ROUTE:
+                ...
+                options:
+                  ...
+                  _auth: [..., basic_auth, ...]
                   ...
                 ...
       # Only for anonymous users: there is no session to ride on.
