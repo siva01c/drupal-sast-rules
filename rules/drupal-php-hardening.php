@@ -623,6 +623,18 @@ class RedirectNumericHostFixture {
     $n = 'https://' . (int) $request->query->get('ip') . '/mail@example.com';
     // ruleid: drupal-open-redirect-numeric-host
     $o = 'https://user@' . (int) $request->query->get('ip') . '/?to=a@b';
+    // An `@` after a space, a quote or markup is not the end of a user name.
+    // ruleid: drupal-open-redirect-numeric-host
+    $p = 'See https://' . (int) $request->query->get('ip') . ' or mail admin@example.com';
+    // ruleid: drupal-open-redirect-numeric-host
+    $q = sprintf('<a href="https://%d">admin@example.com</a>', (int) $request->query->get('ip'));
+    // A placeholder or a value after `@` is the host: still reported (through the user name).
+    // ruleid: drupal-open-redirect-numeric-host
+    $r = sprintf('https://%d@%d/', (int) $request->query->get('uid'), (int) $request->query->get('ip'));
+    // ruleid: drupal-open-redirect-numeric-host
+    $s = 'https://' . $request->query->getAlnum('u') . '@' . $request->query->getAlnum('h');
+    // ok: drupal-open-redirect-numeric-host
+    $t = sprintf('ftp://%d:%s@files.example.com/', (int) $request->query->get('uid'), $pass);
   }
 
 }

@@ -60,6 +60,9 @@
     Example: {{ title|t }}
   #}
   {# note #} <p>{{ name|t }}</p> {# BAD: drupal-twig-translate-variable #}
+  {% verbatim %}<script type="text/x-handlebars">{{#if x}}{% endverbatim %}
+  <p>{{ user_label|t }}</p> {# BAD: drupal-twig-translate-variable #}
+  {% verbatim %}{{/if}}</script>{% endverbatim %}
   <p>{{ 'Read more'|t }}</p>
   <p>{{ "Hello @name"|t({'@name': name}) }}</p>
   <p>{{ 'Hello' | trans }}</p>

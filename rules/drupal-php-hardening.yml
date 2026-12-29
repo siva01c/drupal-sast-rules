@@ -221,9 +221,11 @@ rules:
         reported where it is built, whatever it is used for; an interpolated string
         ("//{$id}") is not seen. sprintf() is checked only when the host placeholder is the
         first conversion of the format: a host placed by a later or positional placeholder
-        (`'%s://%s'`, `'%2$s'`) is not reported. A value followed by `@` in the same expression or
-        format (`'ftp://' . (int) $uid . '@files.example.com'`) is the user name, not the host,
-        and is not reported; an `@` appended in a later statement is not seen, so
+        (`'%s://%s'`, `'%2$s'`) is not reported. A value followed by `@` and a fixed host, in the
+        next literal or in the format (`'ftp://' . (int) $uid . '@files.example.com'`,
+        `'ftp://%d:secret@files.example.com'`), is the user name, not the host, and is not
+        reported; a user name and password built from several values
+        (`'ftp://' . (int) $uid . ':' . $pass . '@host'`) is still reported; an `@` appended in a later statement is not seen, so
         `$url = 'ftp://' . (int) $uid; $url .= '@files.example.com';` is still reported. A host
         whose `//user` and `@` are in different statements (`$url .= '@' . (int) $ip`) is not
         reported: a bare `'@' . $number` is the Unix-timestamp form of DateTime.
@@ -250,10 +252,14 @@ rules:
       - patterns:
           - pattern-either:
               - pattern: '"=~/\/\/([^\/?#]*@)?$/" . $NUM'
-              - pattern: sprintf("=~/^(?:[^%]|%%)*\/\/((?:[^\/?#%]|%%)*@)?%(?!%)(1\$|(?![0-9]+\$))(?![^\/?#]*@)/", $NUM, ...)
-          # Followed by `@` before the next `/`, `?` or `#`: the value is the user name of the
-          # userinfo (`ftp://%d@files.example.com/`), and the host after it is fixed.
-          - pattern-not-inside: '"=~/\/\/([^\/?#]*@)?$/" . $USER_NUM . "=~/^[^\/?#]*@/"'
+              - pattern: sprintf("=~/^(?:[^%]|%%)*\/\/((?:[^\/?#%]|%%)*@)?%(?!%)(1\$|(?![0-9]+\$))(?![\w.~!\$&()*+,;=:%-]*@(?:[^%]|%%))/", $NUM, ...)
+          # Followed by userinfo characters (RFC 3986: unreserved, sub-delims, `:` and `%`, no
+          # space, quote or markup) and an `@`: the value is the user name
+          # (`ftp://%d@files.example.com/`). In sprintf(), a placeholder right after the `@` is the
+          # host, so the format stays reported. In a concatenation the engines also bind $NUM to
+          # the whole rest of the expression (`$uid . '@' . $host`), which is still reported when
+          # any value in it is a source.
+          - pattern-not-inside: '"=~/\/\/([^\/?#]*@)?$/" . $USER_NUM . "=~/^[\w.~!$&()*+,;=:%-]*@/"'
           - focus-metavariable: $NUM
 
   - id: drupal-tls-verification-disabled

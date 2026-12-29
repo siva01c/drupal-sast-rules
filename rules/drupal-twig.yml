@@ -99,12 +99,13 @@ rules:
     # A `|t` or `|trans` filter (not `||`, `|title`, `|trans_x`) whose operand does not end in a
     # quote right before the `|` (a variable, an attribute, a call or a parenthesised expression),
     # or is a double-quoted string with `#{...}` interpolation (single quotes do not interpolate).
-    # Not inside a `{# ... #}` comment, which may span lines.
+    # Not inside a `{# ... #}` comment, which may span lines; `{{#` (a Handlebars block in a
+    # `{% verbatim %}` section or a JavaScript template) does not open one.
     patterns:
       - pattern-either:
           - pattern-regex: '[^''"\s|]\s*\|\s*(?:t|trans)\b(?![\w-])'
           - pattern-regex: '"[^"\n]*#\{[^"\n]*"\s*\|\s*(?:t|trans)\b(?![\w-])'
-      - pattern-not-regex: '\{#(?:(?!#\})[\s\S])*#\}'
+      - pattern-not-regex: '(?<!\{)\{#(?:(?!#\})[\s\S])*#\}'
 
   - id: drupal-twig-debug-output
     languages: [generic]
