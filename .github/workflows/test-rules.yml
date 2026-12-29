@@ -17,7 +17,7 @@ jobs:
     container: semgrep/semgrep:1.182.1
     steps:
       - uses: actions/checkout@v4
-      - name: Rule tests (PHP, routing and Twig fixtures)
+      - name: Rule tests (PHP, JavaScript, routing and Twig fixtures)
         run: scripts/test-rules.sh
       - name: Shell scripts
         run: |
@@ -31,7 +31,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install Opengrep (pinned checksum)
         run: scripts/install-opengrep.sh .bin
-      - name: Rule tests on Opengrep (PHP, routing and Twig fixtures)
+      - name: Rule tests on Opengrep (PHP, JavaScript, routing and Twig fixtures)
         run: scripts/test-rules.sh --engine opengrep
       - name: Scan and vendor scripts
         run: scripts/test-scripts.sh

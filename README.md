@@ -4,11 +4,12 @@ Static-analysis rules for Drupal 10/11 custom code, for [Opengrep](https://githu
 and Semgrep CE (the rule syntax is the same), with ready-to-copy CI jobs for GitHub Actions and
 GitLab CI.
 
-- **33 rules** for custom PHP, `*.routing.yml` and Twig: unsafe queries and output, request
-  input reaching redirects, SQL, file paths and HTTP requests, missing CSRF and access checks on
-  routes, upload validators that allow every extension, weak randomness for secrets, disabled
-  protections (the form token included) and information disclosure. Catalog with the reason,
-  triage hints and source of each rule: [docs/rules.md](docs/rules.md).
+- **37 rules** for custom PHP, `*.routing.yml`, Twig and JavaScript: unsafe queries and output,
+  request input reaching redirects, SQL, file paths and HTTP requests, missing CSRF and access
+  checks on routes, upload validators that allow every extension, weak randomness for secrets,
+  disabled protections (the form token included) and information disclosure, DOM XSS from the
+  URL, `drupalSettings` and AJAX responses in behaviors. Catalog with the reason, triage hints
+  and source of each rule: [docs/rules.md](docs/rules.md).
 - **Tested.** Every rule has fixtures with lines it must report (`ruleid:`) and lines it must
   not (`ok:`); `scripts/test-rules.sh` runs them, and CI runs them on both engines.
 - **One scan command** for both engines and both CI systems: `scripts/scan.sh`.
@@ -63,6 +64,9 @@ widget on the tiers of GitLab that have it, and is kept as an artifact on the ot
 Start with custom code only (`web/modules/custom`, `web/themes/custom`): core, contrib and
 `vendor/` are the Drupal security team's and Composer's business, and scanning them buries the
 signal. Copy [.semgrepignore.example](.semgrepignore.example) to `.semgrepignore` in the project.
+The JavaScript of those directories is scanned as well, with no extra option: the example skips
+`node_modules/`, `dist/`, `js/build/` and `*.min.js`, where themes keep third-party and built code
+that repeats the findings of its sources.
 
 ### Without network access to this repository: a vendored copy
 
@@ -122,6 +126,7 @@ that fails because of non-ASCII text usually needs no entry: see [Limits](#limit
 | `rules/drupal-php-taint.yml` | PHP, taint | request input and submitted form values to `TrustedRedirectResponse`, raw SQL (`having()` included), the operator of `condition()` / `havingCondition()` / `conditionAggregate()` and the function of aggregate entity queries, HTTP request URLs, `#markup` / `#prefix` / `#suffix` / `#children`, the text of `t()`, file paths; the field of `condition()`, `havingCondition()`, `conditionAggregate()`, `aggregate()` and the sort field of `orderBy()`, `sort()`, `sortAggregate()` (audit) |
 | `rules/drupal-routing.yml` | `*.routing.yml` | route without an access requirement, POST/PUT/PATCH/DELETE without CSRF requirement, `_access: 'TRUE'` on `/admin` paths and on state-changing methods |
 | `rules/drupal-twig.yml` | Twig | the `raw` filter, `{% autoescape false %}` |
+| `rules/drupal-js.yml` | JavaScript, taint | the URL, `window.name` and postMessage data (ERROR) or `drupalSettings`, a behavior's `settings` and AJAX responses (WARNING) written as HTML (`innerHTML`, jQuery `.html()` / `.append()` / `$('<...>')`, `Drupal.announce()`, `Drupal.Message#add()`); `eval()`, `new Function()` and string timers; `Drupal.t()` with text that is not a quoted string |
 
 Where the patterns come from: the Drupal change records and documentation for the routing
 CSRF requirement ([node/2133117](https://www.drupal.org/node/2133117)), `TrustedRedirectResponse`
@@ -151,16 +156,26 @@ what these rules are for and where they are noisy:
 - `drupal-http-client-url-not-constant` (10, info) is an audit rule: add the project's own URL
   guard as a `pattern-not-inside` in a project copy to see only unguarded requests.
 
+The JavaScript rules were measured on the custom modules and themes of two real Drupal 10
+projects (15 files), on the contrib JavaScript of one of them (36 files) and, for a broader
+look at false positives, on core's own JavaScript (205 files in `misc/`, modules and themes).
+Custom code: 2 findings, both `drupal-js-dom-xss-from-settings` on markup that Drupal rendered
+on the server and passed in `drupalSettings` (false positives of the kind the triage note
+describes). Contrib: none. Core: 9, from values the server sets (translated strings, rendered
+markup, a link from a JSON response) and two `Drupal.t()` calls with built text. No file failed
+to parse, and Opengrep and Semgrep reported the same findings.
+
 ## Writing and testing rules
 
 1. Put the rule in the file for its language, with `metadata.triage` (what to check before
    calling it a true positive), `metadata.cwe`, `metadata.owasp` and a reference.
 2. Add fixtures next to it: `ruleid:` before every line that must be reported, `ok:` before
    those that must not. PHP fixtures live in `rules/<file>.php` (both engines also pick up
-   `rules/<file>.<name>.php`), routing fixtures in `rules/drupal-routing.test.yaml`. Twig
-   cannot use annotations; lines of `fixtures/twig/*.twig` that end with
-   `{# BAD: <rule-id> #}` (ids separated by `, ` for several rules) must be reported by those
-   rules, other lines by none (checked by `scripts/check-twig-fixture.py`).
+   `rules/<file>.<name>.php`), JavaScript fixtures in `rules/drupal-js.js`, routing fixtures in
+   `rules/drupal-routing.test.yaml`. Twig cannot use annotations; lines of
+   `fixtures/twig/*.twig` that end with `{# BAD: <rule-id> #}` (ids separated by `, ` for
+   several rules) must be reported by those rules, other lines by none (checked by
+   `scripts/check-twig-fixture.py`).
 3. `scripts/test-rules.sh` (local `semgrep` or the pinned Docker image), and the same fixtures
    on Opengrep: `scripts/test-rules.sh --engine opengrep`. Then regenerate the catalog:
    `python3 scripts/gen-rules-doc.py > docs/rules.md`.
@@ -190,6 +205,14 @@ Things that cost time here:
   (`\Drupal\Component\Utility\Html::escape()`) is not matched by a pattern with the short name
   (`Html::escape(...)`): list both.
 - A `try` with a `finally` block is not matched by a `try { ... } catch (...) { ... }` pattern.
+- A rule for a language other than PHP needs `paths: include:` for its own extensions
+  (`*.js`, `*.twig`, `*.routing.yml`). `scan.sh` passes the `.module` / `.inc` files with
+  `--scan-unknown-extensions`, and the engine then parses them in every rule's language: a
+  JavaScript rule without the limit reports parse errors on PHP, which fail `--strict`.
+- In a JavaScript rule, a metavariable for a method or a receiver (`$EL.$METHOD(...)`,
+  `$J.get(..., function ($D) {...})`) with a `metavariable-regex` matches every call: it made a
+  taint rule about three times slower on a 2,500-line theme file, which then hit Semgrep's
+  default 5 s timeout on a busy machine. Write the names out in a `pattern-either`.
 
 ## Limits
 
@@ -204,6 +227,30 @@ Things that cost time here:
   followed. A controller argument
   filled from a route parameter (`/item/{slug}`) is input too, but nothing in the code marks
   it; the pattern rules (concatenated SQL, `#markup` with a variable) still see it.
+- The JavaScript taint rules follow a value inside one function and the callbacks written in
+  it. A value stored on an object in one behavior and read in another, or passed through a
+  helper defined elsewhere, is not followed. jQuery's `.append()`, `.prepend()`, `.after()`,
+  `.before()`, `.replaceWith()` and `.wrap*()` are recognised by their receiver (`$(...)`,
+  `jQuery(...)`, a name that starts with `$`): on a jQuery object kept in a variable named
+  otherwise they are not seen (the DOM's own methods of these names insert text and are safe).
+  `$(...)` is reported for markup that starts with `<` (`$('<p>' + value)`), not for a
+  variable, a property or a call (`$(hash)`, `$(settings.selector)`), which is nearly always a
+  selector; markup kept in a variable is seen where `.html()` or `.append()` inserts it, not
+  in `$(html)`. AJAX
+  responses are recognised for `$.ajax`, `$.get`, `$.post`, `$.getJSON` and `fetch()`, not
+  for `Drupal.ajax`, whose commands insert server-rendered markup by design.
+  Known gaps: a value written to an element's `textContent`, `innerText` or `value` and read
+  back from it (`input.value = hash; box.innerHTML = input.value`) is not followed, because
+  such a write marks the element safe so that inserting the element itself is not reported.
+  `postMessage` data is a source only in a handler written inline in `addEventListener` /
+  `onmessage` (a named handler function is not checked), and any `if` that reads
+  `event.origin` counts as a check, however weak. `Drupal.t()` with a variable bound to a
+  constant string may pass as a literal on engines that propagate constants.
+- A behavior of a few thousand lines in one function takes the JavaScript taint rules about
+  2 s each on one core (Opengrep, a 2,500-line theme file). On a busy machine that can pass
+  the engines' default timeout of 5 s per rule and file, which `--strict` reports as a failure;
+  `OPENGREP_TIMEOUT=10` or `SEMGREP_TIMEOUT=10` (whole seconds) raises it for `scan.sh`, and
+  splitting the file helps its readers too.
 - The YAML parser of both engines (seen with Opengrep 2.2.0 and Semgrep 1.182.1) rejects some
   valid files with non-ASCII characters: Czech `ř š ť ů ž ň` in single quotes, `ě` in double
   quotes, a plain (unquoted) value or key that starts with `ř`, `ä` or `é`, others depending on

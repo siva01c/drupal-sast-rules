@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Run the rule tests: the `ruleid:` / `ok:` fixtures over rules/ (PHP and routing) and the Twig
-# fixture check, on one engine. CI runs this for both engines.
+# Run the rule tests: the `ruleid:` / `ok:` fixtures over rules/ (PHP, JavaScript and routing)
+# and the Twig fixture check, on one engine. CI runs this for both engines.
 #
 #   scripts/test-rules.sh [--engine semgrep|opengrep]       default: semgrep
 #

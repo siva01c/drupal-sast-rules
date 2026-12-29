@@ -71,6 +71,30 @@ expect 1 "a file named like an option does not change the scan" scan "$D" --stri
 rm -f -- "$D/--exclude=*.module" "$D/--include=x.module"; git -C "$D" rm -q --cached -- "--exclude=*.module" "--include=x.module"
 expect 0 "an untracked .module file is not scanned in a checkout" scan "$D" --strict web/modules/custom/clean web/modules/custom/node_modules
 
+# --- scan.sh: custom JavaScript is scanned, built files are not, PHP is not parsed as JavaScript
+J="$WORK/js"
+T="$J/web/themes/custom/demo"
+mkdir -p "$T/js/build" "$T/dist" "$J/web/modules/custom/demo" "$J/web/modules/custom/build/js"
+printf '(function (Drupal) {\n  Drupal.behaviors.demo = {\n    attach(context, settings) {\n      context.querySelector(".demo").innerHTML = settings.demo.title;\n    },\n  };\n})(Drupal);\n' > "$T/js/demo.js"
+cp "$T/js/demo.js" "$T/js/demo.min.js"
+cp "$T/js/demo.js" "$T/dist/demo.js"
+cp "$T/js/demo.js" "$T/js/build/demo.js"
+# A module that happens to be named `build`: hand-written code, scanned.
+cp "$T/js/demo.js" "$J/web/modules/custom/build/js/own.js"
+# PHP that is not JavaScript: a JavaScript rule applied to it would fail --strict with a parse error.
+printf '<?php\n\nuse Drupal\\Core\\Form\\FormStateInterface;\n\nfunction demo_form_alter(array &$form, FormStateInterface $form_state) {\n  $form["#prefix"] = "<div>";\n}\n' > "$J/web/modules/custom/demo/demo.module"
+cp "$HERE/.semgrepignore.example" "$J/.semgrepignore"
+git -C "$J" init -q
+git -C "$J" add -A
+expect 0 "a JavaScript WARNING passes the default gate, PHP is not parsed as JavaScript" scan "$J" --strict web
+expect 1 "scan.sh reports custom JavaScript"              scan "$J" --strict --fail-on warning web
+grep -q 'themes/custom/demo/js/demo.js:4' "$WORK/out" && echo "ok   the finding names demo.js" \
+  || { echo "FAIL the finding does not name demo.js"; fails=$((fails + 1)); }
+! grep -qE 'demo\.min\.js|dist/demo\.js|js/build/demo\.js' "$WORK/out" && echo "ok   minified and built files are skipped" \
+  || { echo "FAIL a minified or built file was scanned"; fails=$((fails + 1)); }
+grep -q 'custom/build/js/own.js:4' "$WORK/out" && echo "ok   a directory named build is scanned" \
+  || { echo "FAIL a module named build was skipped"; fails=$((fails + 1)); }
+
 # --- scan.sh: routing files with non-ASCII text. The engine's YAML parser fails on `ř` in single
 # quotes; scan.sh scans an ASCII copy and reports under the original path, in every output.
 Y="$WORK/routing"
