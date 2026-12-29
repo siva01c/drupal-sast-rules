@@ -43,7 +43,8 @@ rules:
         parameter that is a secret (`{hash}`, `{hashed_pass}`, `{token}` or `{signature}` as
         the whole name; a one-time link sent by email works as its own token), routes only
         for anonymous users (`_user_is_logged_in: 'FALSE'`), routes that list POST, PUT,
-        PATCH or DELETE (drupal-route-state-changing-without-csrf), form routes, and routes
+        PATCH or DELETE (drupal-route-state-changing-without-csrf; one that also accepts GET
+        or HEAD and requires `_csrf_request_header_token` is reported here), form routes, and routes
         whose `options: _auth` does not list `cookie` (key or token authentication, as in
         the companion rules). A `_csrf_request_header_token` requirement does not suppress a
         finding: core skips that check for GET and HEAD. The words are matched as whole
@@ -60,8 +61,30 @@ rules:
         - "*.routing.yml"
         - "drupal-routing-get.test.yaml"
     patterns:
-      # GET is accepted: no `methods:` key (every method), or only GET / HEAD.
+      # GET is accepted: no `methods:` key (every method), only GET / HEAD, or GET / HEAD among
+      # others on a route that requires the header token.
       - pattern-either:
+          # drupal-route-state-changing-without-csrf accepts the header token for POST and the
+          # like, but core does not check it on GET: the GET side of such a route is open.
+          - patterns:
+              - pattern: |
+                  $ROUTE:
+                    ...
+                    path: $PATH
+                    ...
+                    methods: [..., $METHOD, ...]
+                    ...
+              - pattern: |
+                  $ROUTE:
+                    ...
+                    requirements:
+                      ...
+                      _csrf_request_header_token: $HEADER_TOKEN
+                      ...
+                    ...
+              - metavariable-regex:
+                  metavariable: $METHOD
+                  regex: '(?i)^[''"]?(GET|HEAD)[''"]?$'
           - patterns:
               - pattern: |
                   $ROUTE:

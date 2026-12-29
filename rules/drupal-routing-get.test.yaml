@@ -105,6 +105,28 @@ fixture.item_toggle_header:
     _permission: 'administer fixture'
     _csrf_request_header_token: 'TRUE'
 
+# GET next to POST: the header token protects the POST only.
+# ruleid: drupal-route-get-state-changing-without-csrf
+fixture.item_delete_get_post_header:
+  path: '/fixture/item/{id}/delete-either'
+  defaults:
+    _controller: '\Drupal\fixture\Controller\ItemController::delete'
+  requirements:
+    _permission: 'administer fixture'
+    _csrf_request_header_token: 'TRUE'
+  methods: [GET, POST]
+
+# POST only: the header token is checked.
+# ok: drupal-route-get-state-changing-without-csrf
+fixture.item_delete_post_header:
+  path: '/fixture/item/{id}/delete-post'
+  defaults:
+    _controller: '\Drupal\fixture\Controller\ItemController::delete'
+  requirements:
+    _permission: 'administer fixture'
+    _csrf_request_header_token: 'TRUE'
+  methods: [POST]
+
 # Key or token authentication is not CSRF-prone.
 # ok: drupal-route-get-state-changing-without-csrf
 fixture.api_purge:

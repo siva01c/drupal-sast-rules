@@ -85,9 +85,13 @@ rules:
                   regex: (?i)^true$
           - pattern-inside: |
               function $F(...) { ... <... $ACCESS_Q->accessCheck() ...>; ... }
-      # The revisions of one node (a revision overview), not a listing.
+      # The revisions of one node (a revision overview), not a listing: this query only, in its
+      # chain or on the variable it is assigned to.
+      - pattern-not-inside: $REVISION_Q->allRevisions()
       - pattern-not-inside: |
-          function $F(...) { ... <... $REVISION_Q->allRevisions() ...>; ... }
+          $QUERY = $INIT;
+          ...
+          <... <... $QUERY ...>->allRevisions() ...>;
       # ... and no condition that keeps published nodes only, on this query: in the chain that
       # starts with it, or on the variable it is assigned to (also through a chain or a
       # condition group made from that variable, `$query->orConditionGroup()->condition(...)`).

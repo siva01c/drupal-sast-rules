@@ -95,6 +95,14 @@ class NodeListingFixture {
     return $this->nodeStorage->getQuery()->accessCheck(TRUE)->allRevisions()->condition('nid', $nid)->execute();
   }
 
+  public function revisionsAndListing($nid): array {
+    // ok: drupal-node-query-without-status-condition
+    $revisions = $this->nodeStorage->getQuery()->accessCheck(TRUE)->allRevisions()->condition('nid', $nid)->execute();
+    // ruleid: drupal-node-query-without-status-condition
+    $latest = $this->nodeStorage->getQuery()->accessCheck(TRUE)->range(0, 10)->execute();
+    return [$revisions, $latest];
+  }
+
   public function accessCheckDisabled() {
     // accessCheck(FALSE) is reported by drupal-entity-query-access-check-disabled.
     // ok: drupal-node-query-without-status-condition

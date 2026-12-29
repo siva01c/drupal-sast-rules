@@ -401,7 +401,7 @@ Things that cost time here:
   parameter (`{hash}`, `{hashed_pass}`, `{token}`, `{signature}`), routes only for anonymous
   users and routes whose `_auth` does not list `cookie` are not reported.
   `_csrf_request_header_token` does not exempt a GET route, as Drupal does not check it for GET
-  and HEAD.
+  and HEAD; a route that lists GET next to POST and requires only that token is reported too.
 - The node listing rules (`drupal-php-review.yml`) look for the published condition (`status`
   1, '1', TRUE or a `PUBLISHED` constant, `moderation_state` 'published') or the `node_access`
   tag on the query itself: in the chain that starts with it or on the variable it is assigned
