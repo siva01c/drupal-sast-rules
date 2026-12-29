@@ -240,9 +240,10 @@ Things that cost time here:
 
 - A `FALSE` (upper case) in a PHP pattern does not parse; match it with
   `metavariable-regex: '(?i)^false$'`. `TRUE` does not parse on Semgrep either.
-- An upper-case `TRUE` / `FALSE` or a `match` anywhere in a PHP file changes Semgrep's
-  results elsewhere in that file: with one of them added, Semgrep no longer reports the
-  `"${term}"` fixture of `drupal-php-taint.php`, while Opengrep still does. Most real Drupal
+- An upper-case `TRUE` / `FALSE`, a `match` or a union type (`int|string`) anywhere in a PHP
+  file changes Semgrep's results elsewhere in that file: with one of them added, Semgrep no
+  longer reports the `"${term}"` fixture of `drupal-php-taint.php`, while Opengrep still does
+  (Semgrep falls back to its tree-sitter PHP parser for such a file; see Limits). Most real Drupal
   files contain them, so
   `rules/drupal-php-taint.php` has none of them and `rules/drupal-php-taint.php8.php` holds
   fixtures written with them: a fixture in the wrong file can make an unrelated line fail.
@@ -301,11 +302,14 @@ Things that cost time here:
   it, and neither does `$request->attributes->get('slug')`, which is an upcast entity for
   `{node}`; the pattern rules (concatenated SQL, `#markup` with a variable) still see it.
 - With `--engine semgrep`, a flow through `"${var}"` string interpolation is lost in any file
-  that also contains an upper-case `TRUE` / `FALSE` or a `match` expression, which most
-  Drupal files do: `"... WHERE a = '${term}'"` in `query()` is then not reported, without an
-  error. Opengrep is not affected, and `"{$var}"` and `"$var"` are followed on both engines
-  (`"${var}"` is deprecated since PHP 8.2). Scan with Opengrep (the CI default) or write
-  `{$var}`.
+  that also contains an upper-case `TRUE` / `FALSE`, a `match` expression or a union type,
+  which most Drupal files do: `"... WHERE a = '${term}'"` in `query()` is then not reported,
+  without an error. Semgrep's primary PHP parser gives up on such a file and Semgrep falls
+  back to its tree-sitter parser, which reads `${term}` as a variable variable
+  (`__builtin__eval_var`) instead of `$term`, so the taint does not reach it. This is a
+  Semgrep bug, reported upstream as semgrep/semgrep#5914. Opengrep is not affected, and
+  `"{$var}"` and `"$var"` are followed on both engines (`"${var}"` is deprecated since PHP
+  8.2). Scan with Opengrep (the CI default) or write `{$var}`.
 - The HTMX rule recognises an `Htmx` object by the receiver's text (`new Htmx()`,
   `Htmx::createFromRenderArray()`, a name containing `htmx`) or a variable assigned from one in
   the same function; an `Htmx` object passed in under another name is not checked. A script
