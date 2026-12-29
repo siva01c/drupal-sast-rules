@@ -716,3 +716,13 @@ class TaintHtmxForm extends FormBase {
   }
 
 }
+
+// Raw route parameters through the route match are input too.
+class RawRouteParameterFixture {
+
+  public function download() {
+    // ruleid: drupal-path-traversal-from-request
+    return readfile('/var/data/' . $this->routeMatch->getRawParameter('file'));
+  }
+
+}
