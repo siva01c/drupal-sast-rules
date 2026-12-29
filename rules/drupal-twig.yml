@@ -101,7 +101,8 @@ rules:
     # or is a double-quoted string with `#{...}` interpolation (single quotes do not interpolate).
     # Not inside a `{# ... #}` comment, which may span lines; `{{#` (a Handlebars block in a
     # `{% verbatim %}` section or a JavaScript template) and a `{#` right after a quote (in a
-    # string) do not open one.
+    # string) do not open one. A real comment right after a quote (`class="a"{# x|t #}`) is
+    # therefore reported: a false positive, kept rather than hiding a real finding.
     patterns:
       - pattern-either:
           - pattern-regex: '[^''"\s|]\s*\|\s*(?:t|trans)\b(?![\w-])'
