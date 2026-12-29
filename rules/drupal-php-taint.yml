@@ -213,8 +213,8 @@ rules:
         argument of query() or where(), the second of expression(), the third of a join), the
         condition() operator and the aggregate function, never the arguments array or the
         value of condition(). A join condition built as a condition object in another way
-        than `$database->condition()` or `new Condition()` carries its values' taint and is a
-        false positive.
+        than `$database->condition()`, `andConditionGroup()`, `orConditionGroup()` or
+        `new Condition()` carries its values' taint and is a false positive.
         The condition() operator (third argument) is reported on database queries and on
         entity queries alike: an entity query passes an operator it does not know to the
         database condition unchanged. A configuration entity query
@@ -369,8 +369,8 @@ rules:
               - pattern: $QUERY->expression($FIELD, $SQL, ...)
           - focus-metavariable: $SQL
       # Join conditions are raw SQL snippets (`' ON ' . $condition`). Not a condition object
-      # (`$database->condition('AND')`, `new Condition()`), which compiles its values as
-      # placeholders.
+      # (`$database->condition('AND')`, `$query->andConditionGroup()` / `orConditionGroup()`,
+      # `new Condition()`), which compiles its values as placeholders.
       - patterns:
           - pattern-either:
               - pattern: $QUERY->join($TABLE, $ALIAS, $SQL, ...)
@@ -381,8 +381,18 @@ rules:
           - pattern-not: $QUERY->$JOIN($TABLE, $ALIAS, <... new Condition(...) ...>, ...)
           - pattern-not: $QUERY->addJoin($TYPE, $TABLE, $ALIAS, <... $DB->condition($CONJUNCTION) ...>, ...)
           - pattern-not: $QUERY->addJoin($TYPE, $TABLE, $ALIAS, <... new Condition(...) ...>, ...)
+          - pattern-not: $QUERY->$JOIN($TABLE, $ALIAS, <... $GROUP->andConditionGroup() ...>, ...)
+          - pattern-not: $QUERY->$JOIN($TABLE, $ALIAS, <... $GROUP->orConditionGroup() ...>, ...)
+          - pattern-not: $QUERY->addJoin($TYPE, $TABLE, $ALIAS, <... $GROUP->andConditionGroup() ...>, ...)
+          - pattern-not: $QUERY->addJoin($TYPE, $TABLE, $ALIAS, <... $GROUP->orConditionGroup() ...>, ...)
           - pattern-not-inside: |
               $SQL = <... $DB->condition($CONJUNCTION) ...>;
+              ...
+          - pattern-not-inside: |
+              $SQL = <... $GROUP->andConditionGroup() ...>;
+              ...
+          - pattern-not-inside: |
+              $SQL = <... $GROUP->orConditionGroup() ...>;
               ...
           - pattern-not-inside: |
               $SQL = <... new Condition(...) ...>;
@@ -1523,6 +1533,19 @@ rules:
               - pattern-inside: |
                   $VAR = \Drupal\Core\Htmx\Htmx::createFromRenderArray(...);
                   ...
+              # Assigned from a chain: `$VAR = (new Htmx())->post($url);`.
+              - pattern-inside: |
+                  $VAR = <... new Htmx(...) ...>;
+                  ...
+              - pattern-inside: |
+                  $VAR = <... new \Drupal\Core\Htmx\Htmx(...) ...>;
+                  ...
+              - pattern-inside: |
+                  $VAR = <... Htmx::createFromRenderArray(...) ...>;
+                  ...
+              - pattern-inside: |
+                  $VAR = <... \Drupal\Core\Htmx\Htmx::createFromRenderArray(...) ...>;
+                  ...
           - pattern-either:
               - pattern: $HTMX->on($JS, ...)
               - pattern: $HTMX->on($EVENT, $JS, ...)
@@ -1537,4 +1560,6 @@ rules:
                     - pattern: $VAR
                     - pattern: $VAR->$METHOD(...)
                     - pattern: $VAR->$METHOD(...)->$NEXT(...)
+                    - pattern: $VAR->$METHOD(...)->$NEXT(...)->$THIRD(...)
+                    - pattern: $VAR->$METHOD(...)->$NEXT(...)->$THIRD(...)->$FOURTH(...)
           - focus-metavariable: $JS

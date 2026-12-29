@@ -469,6 +469,11 @@ class TaintRawSqlFixture {
     $on2 = (new Condition('AND'))->condition('u.status', $id);
     // ok: drupal-sqli-from-request
     $query->addJoin('INNER', 'users_field_data', 'u', $on2);
+    // ok: drupal-sqli-from-request
+    $query->leftJoin('users_field_data', 'u', $query->orConditionGroup()->condition('u.name', $id));
+    $on3 = $query->andConditionGroup()->condition('u.name', $id);
+    // ok: drupal-sqli-from-request
+    $query->addJoin('INNER', 'users_field_data', 'u', $on3);
   }
 
   public function expressions(Request $request) {
@@ -676,6 +681,12 @@ class TaintHtmxForm extends FormBase {
     $from_array = Htmx::createFromRenderArray($form['o']);
     // ruleid: drupal-htmx-js-from-request
     $from_array->on('click', $code)->applyTo($form['o']);
+    // Assigned from a chain, and a longer chain on the variable.
+    $builder = (new Htmx())->post($this->url);
+    // ruleid: drupal-htmx-js-from-request
+    $builder->on('click', $code);
+    // ruleid: drupal-htmx-js-from-request
+    $builder->get($this->url)->target('#result')->swap('outerHTML')->on('click', $code);
     // HTML escaping, t() placeholders included, does not make a script safe.
     // ruleid: drupal-htmx-js-from-request
     (new Htmx())->on('click', 'show(' . Html::escape($code) . ')')->applyTo($form['h']);
