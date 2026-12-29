@@ -273,6 +273,246 @@ class HardeningFixture {
 
 }
 
+class UploadValidatorsFixture {
+
+  public function validators($extensions) {
+    $a = [
+      // ruleid: drupal-upload-validators-allow-all-extensions
+      'FileExtension' => [],
+      'FileSizeLimit' => ['fileLimit' => 1048576],
+    ];
+    // ruleid: drupal-upload-validators-allow-all-extensions
+    $b = ["FileExtension" => array()];
+    // ruleid: drupal-upload-validators-allow-all-extensions
+    $validators['FileExtension'] = [];
+    $element = [
+      '#type' => 'managed_file',
+      '#upload_validators' => [
+        // ruleid: drupal-upload-validators-allow-all-extensions
+        'file_validate_extensions' => '',
+      ],
+    ];
+    // ruleid: drupal-upload-validators-allow-all-extensions
+    $c = file_save_upload('file', ['file_validate_extensions' => []]);
+    // ruleid: drupal-upload-validators-allow-all-extensions
+    $validators['file_validate_extensions'] = '';
+
+    // ok: drupal-upload-validators-allow-all-extensions
+    $d = ['FileExtension' => ['extensions' => 'jpg jpeg png']];
+    // ok: drupal-upload-validators-allow-all-extensions
+    $e = ['FileExtension' => ['extensions' => $extensions]];
+    // A missing extension validator is safe: the upload handler adds its default list.
+    // ok: drupal-upload-validators-allow-all-extensions
+    $f = ['FileSizeLimit' => ['fileLimit' => 1048576], 'FileIsImage' => []];
+    // An empty list keeps the validator, which then rejects every file (fail closed).
+    // ok: drupal-upload-validators-allow-all-extensions
+    $g = ['FileExtension' => ['extensions' => '']];
+    // ok: drupal-upload-validators-allow-all-extensions
+    $h = ['file_validate_extensions' => ['']];
+    // ok: drupal-upload-validators-allow-all-extensions
+    $i = ['file_validate_extensions' => ['pdf txt']];
+    // ok: drupal-upload-validators-allow-all-extensions
+    $validators['FileExtension'] = ['extensions' => 'csv'];
+    // ok: drupal-upload-validators-allow-all-extensions
+    $j = ['#upload_validators' => []];
+    // The list is set in the next statement.
+    // ok: drupal-upload-validators-allow-all-extensions
+    $more['FileExtension'] = [];
+    $more['FileExtension']['extensions'] = 'jpg png';
+  }
+
+  public function conditionalList($extensions) {
+    // The list is only set on one path: every extension is allowed when it is empty.
+    // ruleid: drupal-upload-validators-allow-all-extensions
+    $v['FileExtension'] = [];
+    if ($extensions) {
+      $v['FileExtension']['extensions'] = $extensions;
+    }
+    return $v;
+  }
+
+  public function entriesInBetween($extensions) {
+    // Reported: the list is not set by the next statement.
+    // ruleid: drupal-upload-validators-allow-all-extensions
+    $w['FileExtension'] = [];
+    // ruleid: drupal-upload-validators-allow-all-extensions
+    $other = ['FileExtension' => []];
+    // ruleid: drupal-upload-validators-allow-all-extensions
+    $legacy = ['file_validate_extensions' => ''];
+    $w['FileExtension']['extensions'] = $extensions;
+  }
+
+}
+
+class AlwaysAllowedAccessCheck implements AccessInterface {
+
+  public function access(AccountInterface $account) {
+    // ruleid: drupal-access-check-always-allowed
+    return AccessResult::allowed();
+  }
+
+}
+
+final class OpenAccess extends AccessCheckBase implements ContainerInjectionInterface, AccessInterface {
+
+  public function access(Route $route, AccountInterface $account): AccessResultInterface {
+    // ruleid: drupal-access-check-always-allowed
+    return \Drupal\Core\Access\AccessResult::allowed()->addCacheContexts(['user.roles'])->setCacheMaxAge(0);
+  }
+
+}
+
+class ExampleAccessCheck {
+
+  public static function access() {
+    // ruleid: drupal-access-check-always-allowed
+    return AccessResult::allowed()->cachePerPermissions();
+  }
+
+}
+
+class ConditionalAccessCheck implements AccessInterface {
+
+  public function access(AccountInterface $account, NodeInterface $node) {
+    // ok: drupal-access-check-always-allowed
+    return AccessResult::allowedIf($node->isPublished())->addCacheableDependency($node);
+  }
+
+  public function accessBranch(AccountInterface $account) {
+    if ($account->isAuthenticated()) {
+      // ok: drupal-access-check-always-allowed
+      return AccessResult::allowed();
+    }
+    return AccessResult::forbidden();
+  }
+
+}
+
+class GuardedAccessCheck implements AccessInterface {
+
+  public function access(AccountInterface $account) {
+    if (!$this->config->get('enabled')) {
+      return AccessResult::forbidden();
+    }
+    // ok: drupal-access-check-always-allowed
+    return AccessResult::allowed();
+  }
+
+}
+
+class CombinedAccessCheck implements AccessInterface {
+
+  public function access(AccountInterface $account) {
+    // ok: drupal-access-check-always-allowed
+    return AccessResult::allowed()->andIf(AccessResult::allowedIfHasPermission($account, 'use example'));
+  }
+
+}
+
+class NotAnAccessChecker {
+
+  public function access() {
+    // ok: drupal-access-check-always-allowed
+    return AccessResult::allowed();
+  }
+
+}
+
+class WeakRandomFixture {
+
+  public function secrets($user, array $items) {
+    // ruleid: drupal-weak-random-for-secret
+    $token = md5(uniqid(mt_rand(), TRUE));
+    // ruleid: drupal-weak-random-for-secret
+    $this->resetToken = sha1(rand());
+    // ruleid: drupal-weak-random-for-secret
+    $data['api_key'] = substr(str_shuffle('abcdefghijklmnopqrstuvwxyz0123456789'), 0, 32);
+    // ruleid: drupal-weak-random-for-secret
+    $password .= $chars[mt_rand(0, strlen($chars) - 1)];
+    $record = [
+      'uid' => $user->id(),
+      // ruleid: drupal-weak-random-for-secret
+      'verification_code' => mt_rand(100000, 999999),
+    ];
+    // ruleid: drupal-weak-random-for-secret
+    $this->state->set('example.cron_secret', uniqid());
+    // ruleid: drupal-weak-random-for-secret
+    $newPass = $chars[array_rand($chars)];
+    // ruleid: drupal-weak-random-for-secret
+    $SALT = lcg_value();
+    // ruleid: drupal-weak-random-for-secret
+    $apiKey = uniqid('key_');
+    // ruleid: drupal-weak-random-for-secret
+    $nonce = base_convert((string) mt_rand(), 10, 36);
+
+    // ruleid: drupal-weak-random-for-secret
+    $tokens[] = md5(uniqid());
+    // ruleid: drupal-weak-random-for-secret
+    $passwords[$user->id()] = uniqid();
+    // ruleid: drupal-weak-random-for-secret
+    $otp[0] = mt_rand();
+    // ruleid: drupal-weak-random-for-secret
+    $this->tokens[$user->id()][] = uniqid();
+    // ruleid: drupal-weak-random-for-secret
+    $user->setPassword(uniqid());
+    // ruleid: drupal-weak-random-for-secret
+    $entity->setValue('token', uniqid());
+    // ruleid: drupal-weak-random-for-secret
+    $passcode = mt_rand(100000, 999999);
+    // ruleid: drupal-weak-random-for-secret
+    $passphrase = uniqid();
+    // ruleid: drupal-weak-random-for-secret
+    $csrftoken = md5(uniqid());
+    // ruleid: drupal-weak-random-for-secret
+    $authtoken = uniqid();
+    // The last subscript is a quoted key: it decides, not the array name.
+    // ok: drupal-weak-random-for-secret
+    $tokens['label'] = uniqid();
+    // The secret word is in the subscript, not in the array name.
+    // ok: drupal-weak-random-for-secret
+    $items[$token] = uniqid();
+    // ok: drupal-weak-random-for-secret
+    $user->setUsername(uniqid());
+
+    // A CSPRNG is fine.
+    // ok: drupal-weak-random-for-secret
+    $token = Crypt::randomBytesBase64(32);
+    // ok: drupal-weak-random-for-secret
+    $otp = random_int(100000, 999999);
+    // ok: drupal-weak-random-for-secret
+    $salt = bin2hex(random_bytes(16));
+    // Not a secret: display order, sampling, loop variables.
+    // ok: drupal-weak-random-for-secret
+    $delta = mt_rand(0, count($items) - 1);
+    // ok: drupal-weak-random-for-secret
+    $key = array_rand($items);
+    // ok: drupal-weak-random-for-secret
+    $cache_key = 'example:' . mt_rand();
+    // ok: drupal-weak-random-for-secret
+    $tokenizer = uniqid();
+    // ok: drupal-weak-random-for-secret
+    $variables['cache_hash'] = substr(hash('sha256', uniqid()), 0, 6);
+    // ok: drupal-weak-random-for-secret
+    $passed = rand(0, 1);
+    // ok: drupal-weak-random-for-secret
+    $status_code = mt_rand(200, 204);
+    // ok: drupal-weak-random-for-secret
+    $build['#attributes']['id'] = 'block-' . uniqid();
+    // ok: drupal-weak-random-for-secret
+    $token = $this->csrfToken->get('example');
+  }
+
+  public function generateToken() {
+    // ruleid: drupal-weak-random-for-secret
+    return md5(uniqid((string) rand(), TRUE));
+  }
+
+  public function pickColor(array $colors) {
+    // ok: drupal-weak-random-for-secret
+    return $colors[array_rand($colors)];
+  }
+
+}
 function example_form_alter(array &$form, FormStateInterface $form_state, $form_id) {
   if ($form_id === 'example_contact_form') {
     // ruleid: drupal-form-token-disabled
