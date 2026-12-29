@@ -1,6 +1,7 @@
-# Pattern rules for Drupal 10/11 custom PHP that are not taint flows: unsafe calls,
-# disabled protections and information disclosure. Taint rules (request input reaching a
-# sink) are in drupal-php-taint.yml.
+# Pattern rules for Drupal 10/11/12 custom PHP that are not request-input taint flows: unsafe
+# calls, disabled protections and information disclosure. Taint rules (request input reaching a
+# sink) are in drupal-php-taint.yml; drupal-open-redirect-numeric-host here uses taint mode
+# for integer casts and typed getters, not for request input.
 #
 # Every rule has `metadata.triage`: what to check before calling a finding a true positive.
 # `metadata.confidence` is how likely a finding is real without that check.
@@ -133,6 +134,13 @@ rules:
 
   - id: drupal-open-redirect-numeric-host
     languages: [php]
+    # Taint mode, but the sources are not request input: they are the values the open-redirect
+    # rule treats as clean (an integer cast, a typed getter), followed to the one position where
+    # they are not, right after `//`, `://` or `@` in a function that builds a
+    # TrustedRedirectResponse.
+    mode: taint
+    options:
+      taint_assume_safe_indexes: true
     severity: ERROR
     message: >-
       A number, or a string of letters and digits, is placed right after `//`, `://` or `@` in
@@ -154,79 +162,42 @@ rules:
         drupal-open-redirect-from-request treats an integer cast and the typed getters
         (getInt(), getDigits(), getAlnum(), ...) as clean, because in the path or the query a
         number cannot name a host; this rule covers the one position where it can. A value in a
-        variable is followed only when it is assigned in the same function; an interpolated
+        number is followed through variables in the same function (taint); an interpolated
         string ("//{$id}") is not seen.
       references:
         - https://www.drupal.org/node/2023537
-    patterns:
-      - pattern-either:
-          # The value written in the target.
-          - patterns:
-              - pattern-either:
-                  - pattern: new TrustedRedirectResponse(<... "=~/(\/\/|:\/\/|@)$/" . $NUM ...>, ...)
-                  - pattern: new \Drupal\Core\Routing\TrustedRedirectResponse(<... "=~/(\/\/|:\/\/|@)$/" . $NUM ...>, ...)
-              - metavariable-pattern:
-                  metavariable: $NUM
-                  pattern-either:
-                    - pattern: (int) $X
-                    - pattern: intval(...)
-                    - pattern: $BAG->getInt(...)
-                    - pattern: $BAG->getDigits(...)
-                    - pattern: $BAG->getAlnum(...)
-                    - pattern: $BAG->getAlpha(...)
-                    - pattern: $BAG->filter(...)
-          # The same value assigned to a variable first, in the same function.
-          - patterns:
+    pattern-sources:
+      - pattern: (int) $X
+      - pattern: intval(...)
+      - pattern: $BAG->getInt(...)
+      - pattern: $BAG->getDigits(...)
+      - pattern: $BAG->getAlnum(...)
+      - pattern: $BAG->getAlpha(...)
+      - pattern: $BAG->filter(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
               - pattern-inside: |
-                  $NUM = (int) $X;
-                  ...
-              - pattern-either:
-                  - pattern: new TrustedRedirectResponse(<... "=~/(\/\/|:\/\/|@)$/" . $NUM ...>, ...)
-                  - pattern: new \Drupal\Core\Routing\TrustedRedirectResponse(<... "=~/(\/\/|:\/\/|@)$/" . $NUM ...>, ...)
-          - patterns:
+                  function $FN(...) {
+                    ...
+                    new TrustedRedirectResponse(...);
+                    ...
+                  }
               - pattern-inside: |
-                  $NUM = intval(...);
-                  ...
-              - pattern-either:
-                  - pattern: new TrustedRedirectResponse(<... "=~/(\/\/|:\/\/|@)$/" . $NUM ...>, ...)
-                  - pattern: new \Drupal\Core\Routing\TrustedRedirectResponse(<... "=~/(\/\/|:\/\/|@)$/" . $NUM ...>, ...)
-          - patterns:
+                  function $FN(...) {
+                    ...
+                    return new TrustedRedirectResponse(...);
+                  }
               - pattern-inside: |
-                  $NUM = $BAG->getInt(...);
-                  ...
-              - pattern-either:
-                  - pattern: new TrustedRedirectResponse(<... "=~/(\/\/|:\/\/|@)$/" . $NUM ...>, ...)
-                  - pattern: new \Drupal\Core\Routing\TrustedRedirectResponse(<... "=~/(\/\/|:\/\/|@)$/" . $NUM ...>, ...)
-          - patterns:
-              - pattern-inside: |
-                  $NUM = $BAG->getDigits(...);
-                  ...
-              - pattern-either:
-                  - pattern: new TrustedRedirectResponse(<... "=~/(\/\/|:\/\/|@)$/" . $NUM ...>, ...)
-                  - pattern: new \Drupal\Core\Routing\TrustedRedirectResponse(<... "=~/(\/\/|:\/\/|@)$/" . $NUM ...>, ...)
-          - patterns:
-              - pattern-inside: |
-                  $NUM = $BAG->getAlnum(...);
-                  ...
-              - pattern-either:
-                  - pattern: new TrustedRedirectResponse(<... "=~/(\/\/|:\/\/|@)$/" . $NUM ...>, ...)
-                  - pattern: new \Drupal\Core\Routing\TrustedRedirectResponse(<... "=~/(\/\/|:\/\/|@)$/" . $NUM ...>, ...)
-          - patterns:
-              - pattern-inside: |
-                  $NUM = $BAG->getAlpha(...);
-                  ...
-              - pattern-either:
-                  - pattern: new TrustedRedirectResponse(<... "=~/(\/\/|:\/\/|@)$/" . $NUM ...>, ...)
-                  - pattern: new \Drupal\Core\Routing\TrustedRedirectResponse(<... "=~/(\/\/|:\/\/|@)$/" . $NUM ...>, ...)
-          - patterns:
-              - pattern-inside: |
-                  $NUM = $BAG->filter(...);
-                  ...
-              - pattern-either:
-                  - pattern: new TrustedRedirectResponse(<... "=~/(\/\/|:\/\/|@)$/" . $NUM ...>, ...)
-                  - pattern: new \Drupal\Core\Routing\TrustedRedirectResponse(<... "=~/(\/\/|:\/\/|@)$/" . $NUM ...>, ...)
-      - focus-metavariable: $NUM
-
+                  function $FN(...) {
+                    ...
+                    new \Drupal\Core\Routing\TrustedRedirectResponse(...);
+                    ...
+                  }
+          - pattern-either:
+              - pattern: '"=~/(\/\/|:\/\/|@)$/" . $NUM'
+              - pattern: sprintf("=~/(\/\/|:\/\/|@)%/", $NUM, ...)
+          - focus-metavariable: $NUM
   - id: drupal-tls-verification-disabled
     languages: [php]
     severity: WARNING

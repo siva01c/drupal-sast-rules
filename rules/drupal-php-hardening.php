@@ -548,5 +548,15 @@ class RedirectNumericHostFixture {
     return new TrustedRedirectResponse('https://example.com/?page=' . $request->query->getInt('page'));
   }
 
+  // The host built in a variable first, and with sprintf().
+  public function viaVariable($request) {
+    // ruleid: drupal-open-redirect-numeric-host
+    $url = '//' . $request->query->getInt('ip');
+    // ruleid: drupal-open-redirect-numeric-host
+    $target = sprintf('https://%d/x', (int) $request->query->get('ip'));
+    $a = new TrustedRedirectResponse($target);
+    return new TrustedRedirectResponse($url);
+  }
+
 }
 
