@@ -19,6 +19,9 @@ item at the first `- ` line inside the list, with everything indented deeper bel
 Comment lines and blank lines are ignored; nothing else is normalised.
 
     scripts/check-taint-sources.py [RULE_FILE]      default: rules/drupal-php-taint.yml
+
+RULE_FILE is for a copy of that file: the exception lists below name its rules and items, so
+the script does not check other rule files.
 """
 import re
 import sys
