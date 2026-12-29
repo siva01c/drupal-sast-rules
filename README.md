@@ -1,12 +1,12 @@
 # drupal-sast-rules
 
-Static-analysis rules for Drupal 10/11 custom code, for [Opengrep](https://github.com/opengrep/opengrep)
+Static-analysis rules for Drupal 10, 11 and 12 custom code, for [Opengrep](https://github.com/opengrep/opengrep)
 and Semgrep CE (the rule syntax is the same), with ready-to-copy CI jobs for GitHub Actions and
 GitLab CI.
 
-- **38 rules** for custom PHP, `*.routing.yml`, Twig and JavaScript: unsafe queries and output,
+- **43 rules** for custom PHP, `*.routing.yml`, Twig and JavaScript: unsafe queries and output,
   request input reaching redirects, SQL, file paths, HTTP requests and HTMX scripts, missing CSRF and access
-  checks on routes, upload validators that allow every extension, weak randomness for secrets,
+  checks on routes (in `*.routing.yml` and in `#[Route]` attributes, Drupal 11.4+), upload validators that allow every extension, weak randomness for secrets,
   disabled protections (the form token included) and information disclosure, DOM XSS from the
   URL, `drupalSettings` and AJAX responses in behaviors. Catalog with the reason, triage hints
   and source of each rule: [docs/rules.md](docs/rules.md).
@@ -125,6 +125,7 @@ that fails because of non-ASCII text usually needs no entry: see [Limits](#limit
 | `rules/drupal-php-hardening.yml` | PHP | `accessCheck(FALSE)`, `unserialize()` without `allowed_classes`, exception messages in responses and messenger output, `t()` with built strings, disabled TLS verification, `#token` set to FALSE on a form, shell commands and `eval()` with variables, `inline_template` from a variable, upload validators that allow every extension, weak randomness (`mt_rand()`, `uniqid()`, ...) for tokens and passwords, HTTP requests to variable URLs and access checkers that always allow (audit) |
 | `rules/drupal-php-taint.yml` | PHP, taint | request input, HTMX request headers and submitted form values to `TrustedRedirectResponse`, raw SQL (`having()`, join conditions and update `expression()` included), the operator of `condition()` / `havingCondition()` / `conditionAggregate()` and the function of aggregate entity queries, HTTP request URLs, `#markup` / `#prefix` / `#suffix` / `#children`, the text of `t()`, file paths, the HTMX attributes that run as JavaScript (`Htmx::on()`, `trigger()` filters, `confirm()`); the field of `condition()`, `havingCondition()`, `conditionAggregate()`, `aggregate()`, `isNull()`, `exists()` and their variants, the sort field of `orderBy()`, `sort()`, `sortAggregate()` and the columns of `fields()` / `addField()` (audit) |
 | `rules/drupal-routing.yml` | `*.routing.yml` | route without an access requirement, POST/PUT/PATCH/DELETE without CSRF requirement, `_access: 'TRUE'` on `/admin` paths and on state-changing methods |
+| `rules/drupal-php-routes.yml` | PHP (route attributes) | the routing checks for routes declared with `#[Route(...)]` (Drupal 11.4+; Drupal's and Symfony's attribute, on methods, form classes and invokable controllers): no access requirement, POST/PUT/PATCH/DELETE without CSRF requirement (also with cookie `_auth`), `_access: 'TRUE'` on `/admin` paths and on state-changing methods |
 | `rules/drupal-twig.yml` | Twig | the `raw` filter, `{% autoescape false %}` |
 | `rules/drupal-js.yml` | JavaScript, taint | the URL, `window.name` and postMessage data (ERROR) or `drupalSettings`, a behavior's `settings` and AJAX responses (WARNING) written as HTML (`innerHTML`, jQuery `.html()` / `.append()` / `$('<...>')`, `Drupal.announce()`, `Drupal.Message#add()`); `eval()`, `new Function()` and string timers; `Drupal.t()` with text that is not a quoted string |
 
@@ -221,7 +222,7 @@ measure your own project before scheduling it.
 2. Add fixtures next to it: `ruleid:` before every line that must be reported, `ok:` before
    those that must not. PHP fixtures live in `rules/<file>.php` (both engines also pick up
    `rules/<file>.<name>.php`), JavaScript fixtures in `rules/drupal-js.js`, routing fixtures in
-   `rules/drupal-routing.test.yaml`. Twig cannot use annotations; lines of
+   `rules/drupal-routing.test.yaml` (route attributes: `rules/drupal-php-routes.php`). Twig cannot use annotations; lines of
    `fixtures/twig/*.twig` that end with `{# BAD: <rule-id> #}` (ids separated by `, ` for
    several rules) must be reported by those rules, other lines by none (checked by
    `scripts/check-twig-fixture.py`).
@@ -263,6 +264,16 @@ Things that cost time here:
   `$J.get(..., function ($D) {...})`) with a `metavariable-regex` matches every call: it made a
   taint rule about three times slower on a 2,500-line theme file, which then hit Semgrep's
   default 5 s timeout on a busy machine. Write the names out in a `pattern-either`.
+- A PHP attribute cannot be written as `#[...]` in a pattern; it matches a call pattern,
+  `$ATTR(...)` with named arguments. A fully-qualified name in a pattern
+  (`\Drupal\Core\Routing\Attribute\Route(...)`) matches on Opengrep only: bind the name to a
+  metavariable and check it with `metavariable-regex`.
+- Semgrep 1.182.1 binds a double-quoted string to a metavariable as its first two characters
+  (`"POST"` becomes `"P`), so a `metavariable-regex` on a string fails for double quotes on
+  Semgrep. Use a literal (`'_auth'` matches both quote styles) or a string regex pattern
+  (`"=~/(?i)^post$/"`).
+- `--test` does not fail on a parse error (the engine recovers and keeps matching): check
+  `errors` in the `--json` output of a scan of the fixtures.
 
 ## Limits
 
@@ -338,6 +349,27 @@ Things that cost time here:
   YAML reads as a line break (U+0085, U+2028, U+2029, a lone CR) or a byte order mark after the
   start. A route name that starts with such a character therefore stays a parse error. Other
   YAML files are not handled this way, and neither is a direct call of the engine.
+- The route attribute rules (`drupal-php-routes.yml`) look at one `#[Route]` attribute at a
+  time. On a controller, the attribute on the class sets a path prefix and default
+  requirements, options and methods for the method routes: an access requirement, a CSRF
+  requirement or an `_auth` without `cookie` there suppresses the methods' findings, but a
+  `/admin` prefix, `methods:` or `_access: 'TRUE'` on the class is not combined with a method's
+  attribute to raise one. Reading the class attribute needs the class body's braces to balance:
+  a `{` or `}` alone in a string breaks it (a false positive, or a missed finding in a class
+  that follows in the same file). A `;`, a `)]` or the word `function` in the class
+  attribute's arguments, outside a string or a comment, can stop it being read.
+  `requirements` and `options` are recognised by name or as the third and fourth argument;
+  `methods` only by name.
+  The attribute is recognised as `Route`, a namespaced `...\Route` or an alias ending in
+  `Route` or `RouteAttribute`. A form class is recognised by `extends ...Form` / `...FormBase`
+  or a `buildForm()` method. The rules report attributes in any directory, while Drupal reads
+  them only from `src/Controller` and `src/Form`; a method inherited from a parent class is
+  checked in the parent, without the child's class attribute.
+- Semgrep 1.182.1 reports nothing inside PHP 8.4 property hook bodies (Opengrep 2.2.0 does),
+  and parses only partly (`PartialParsing`, which `--strict` fails) asymmetric visibility on a
+  promoted constructor parameter, PHP 8.5 `clone($object, [...])` and the `(void)` cast, and
+  `readonly` before the visibility (`readonly protected`, used in Drupal 12 core). Opengrep
+  2.2.0 parses all of them.
 - The CSRF rule looks at routes that list `methods:`. A route without that key accepts every
   method and is not reported; neither is a state change behind a GET link.
 - The gate trusts two things in the scanned project. `.semgrepignore` decides which files are

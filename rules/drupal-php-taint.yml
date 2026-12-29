@@ -7,7 +7,7 @@
 # Sources are what the request object, the superglobals and the form state hand out: the
 # InputBag getters of Symfony 6/7/8 (get(), all(), getString(), filter()), getPayload() and
 # toArray() (Request::get() is gone in Symfony 8, Drupal 12), the raw route parameters
-# (`_raw_variables`) and the HTMX request headers of HtmxRequestInfoTrait. Form
+# (`_raw_variables`, RouteMatch::getRawParameter()) and the HTMX request headers of HtmxRequestInfoTrait. Form
 # values: getValue() and getValues() return the values after element validation, so a
 # `select`, `radios` or `checkboxes` value is one of its #options (unless the element sets
 # #validated), while a `textfield` or `textarea` value is whatever the user typed;
@@ -115,6 +115,9 @@ rules:
       # The raw route parameters (strings from the path, before upcasting). Other route
       # attributes are not: `node` is an upcast entity, `_route` a route name.
       - pattern: $REQUEST->attributes->get('_raw_variables')
+      # The same raw (not upcast) route parameters through the route match.
+      - pattern: $ROUTE_MATCH->getRawParameter(...)
+      - pattern: $ROUTE_MATCH->getRawParameters()
       # HTMX request headers (HX-Current-URL, HX-Target, HX-Source, HX-Trigger-Name, ...), which
       # the client sets: HtmxRequestInfoTrait, used by FormBase. getHtmxPrompt() and
       # getHtmxTrigger() are Drupal 11 only, getHtmxSource() and getHtmxRequestType() Drupal 12.
@@ -290,6 +293,9 @@ rules:
       # The raw route parameters (strings from the path, before upcasting). Other route
       # attributes are not: `node` is an upcast entity, `_route` a route name.
       - pattern: $REQUEST->attributes->get('_raw_variables')
+      # The same raw (not upcast) route parameters through the route match.
+      - pattern: $ROUTE_MATCH->getRawParameter(...)
+      - pattern: $ROUTE_MATCH->getRawParameters()
       # HTMX request headers (HX-Current-URL, HX-Target, HX-Source, HX-Trigger-Name, ...), which
       # the client sets: HtmxRequestInfoTrait, used by FormBase. getHtmxPrompt() and
       # getHtmxTrigger() are Drupal 11 only, getHtmxSource() and getHtmxRequestType() Drupal 12.
@@ -535,6 +541,9 @@ rules:
       # The raw route parameters (strings from the path, before upcasting). Other route
       # attributes are not: `node` is an upcast entity, `_route` a route name.
       - pattern: $REQUEST->attributes->get('_raw_variables')
+      # The same raw (not upcast) route parameters through the route match.
+      - pattern: $ROUTE_MATCH->getRawParameter(...)
+      - pattern: $ROUTE_MATCH->getRawParameters()
       # HTMX request headers (HX-Current-URL, HX-Target, HX-Source, HX-Trigger-Name, ...), which
       # the client sets: HtmxRequestInfoTrait, used by FormBase. getHtmxPrompt() and
       # getHtmxTrigger() are Drupal 11 only, getHtmxSource() and getHtmxRequestType() Drupal 12.
@@ -729,6 +738,9 @@ rules:
       # The raw route parameters (strings from the path, before upcasting). Other route
       # attributes are not: `node` is an upcast entity, `_route` a route name.
       - pattern: $REQUEST->attributes->get('_raw_variables')
+      # The same raw (not upcast) route parameters through the route match.
+      - pattern: $ROUTE_MATCH->getRawParameter(...)
+      - pattern: $ROUTE_MATCH->getRawParameters()
       # HTMX request headers (HX-Current-URL, HX-Target, HX-Source, HX-Trigger-Name, ...), which
       # the client sets: HtmxRequestInfoTrait, used by FormBase. getHtmxPrompt() and
       # getHtmxTrigger() are Drupal 11 only, getHtmxSource() and getHtmxRequestType() Drupal 12.
@@ -910,6 +922,9 @@ rules:
       # The raw route parameters (strings from the path, before upcasting). Other route
       # attributes are not: `node` is an upcast entity, `_route` a route name.
       - pattern: $REQUEST->attributes->get('_raw_variables')
+      # The same raw (not upcast) route parameters through the route match.
+      - pattern: $ROUTE_MATCH->getRawParameter(...)
+      - pattern: $ROUTE_MATCH->getRawParameters()
       # HTMX request headers (HX-Current-URL, HX-Target, HX-Source, HX-Trigger-Name, ...), which
       # the client sets: HtmxRequestInfoTrait, used by FormBase. getHtmxPrompt() and
       # getHtmxTrigger() are Drupal 11 only, getHtmxSource() and getHtmxRequestType() Drupal 12.
@@ -1083,6 +1098,9 @@ rules:
       # The raw route parameters (strings from the path, before upcasting). Other route
       # attributes are not: `node` is an upcast entity, `_route` a route name.
       - pattern: $REQUEST->attributes->get('_raw_variables')
+      # The same raw (not upcast) route parameters through the route match.
+      - pattern: $ROUTE_MATCH->getRawParameter(...)
+      - pattern: $ROUTE_MATCH->getRawParameters()
       # HTMX request headers (HX-Current-URL, HX-Target, HX-Source, HX-Trigger-Name, ...), which
       # the client sets: HtmxRequestInfoTrait, used by FormBase. getHtmxPrompt() and
       # getHtmxTrigger() are Drupal 11 only, getHtmxSource() and getHtmxRequestType() Drupal 12.
@@ -1246,6 +1264,9 @@ rules:
       # The raw route parameters (strings from the path, before upcasting). Other route
       # attributes are not: `node` is an upcast entity, `_route` a route name.
       - pattern: $REQUEST->attributes->get('_raw_variables')
+      # The same raw (not upcast) route parameters through the route match.
+      - pattern: $ROUTE_MATCH->getRawParameter(...)
+      - pattern: $ROUTE_MATCH->getRawParameters()
       # HTMX request headers (HX-Current-URL, HX-Target, HX-Source, HX-Trigger-Name, ...), which
       # the client sets: HtmxRequestInfoTrait, used by FormBase. getHtmxPrompt() and
       # getHtmxTrigger() are Drupal 11 only, getHtmxSource() and getHtmxRequestType() Drupal 12.
@@ -1420,6 +1441,9 @@ rules:
       # The raw route parameters (strings from the path, before upcasting). Other route
       # attributes are not: `node` is an upcast entity, `_route` a route name.
       - pattern: $REQUEST->attributes->get('_raw_variables')
+      # The same raw (not upcast) route parameters through the route match.
+      - pattern: $ROUTE_MATCH->getRawParameter(...)
+      - pattern: $ROUTE_MATCH->getRawParameters()
       # HTMX request headers (HX-Current-URL, HX-Target, HX-Source, HX-Trigger-Name, ...), which
       # the client sets: HtmxRequestInfoTrait, used by FormBase. getHtmxPrompt() and
       # getHtmxTrigger() are Drupal 11 only, getHtmxSource() and getHtmxRequestType() Drupal 12.
