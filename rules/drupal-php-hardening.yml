@@ -1,6 +1,7 @@
-# Pattern rules for Drupal 10/11 custom PHP that are not taint flows: unsafe calls,
-# disabled protections and information disclosure. Taint rules (request input reaching a
-# sink) are in drupal-php-taint.yml.
+# Pattern rules for Drupal 10/11/12 custom PHP that are not request-input taint flows: unsafe
+# calls, disabled protections and information disclosure. Taint rules (request input reaching a
+# sink) are in drupal-php-taint.yml; drupal-open-redirect-numeric-host here uses taint mode
+# for integer casts and typed getters, not for request input.
 #
 # Every rule has `metadata.triage`: what to check before calling a finding a true positive.
 # `metadata.confidence` is how likely a finding is real without that check.
@@ -130,6 +131,59 @@ rules:
               - metavariable-regex:
                   metavariable: $TEXT
                   regex: '(?s)^"[^"]*\$[A-Za-z_{]'
+
+  - id: drupal-open-redirect-numeric-host
+    languages: [php]
+    # Taint mode, but the sources are not request input: they are the values the open-redirect
+    # rule treats as clean (an integer cast, a typed getter), followed to the one position where
+    # they are not, right after `//`, `://` or `@` in a URL.
+    mode: taint
+    options:
+      taint_assume_safe_indexes: true
+    severity: ERROR
+    message: >-
+      A number, or a string of letters and digits, is placed right after `//`, `://` or `@` in
+      a URL. That position is the host: the decimal form of an IPv4 address (`//3232235777` is
+      192.168.1.1) or a single-label name (`//localhost`) lets the caller choose it, although the
+      value passed an integer cast or a typed getter. As the target of a TrustedRedirectResponse
+      it is an open redirect, as the URL of a server-side request it reaches internal hosts.
+      Put the number in the path or the query of a fixed URL (`'/node/' . (int) $id`), or
+      redirect to a route.
+    metadata:
+      category: security
+      asvs: ["V3.7.2"]
+      cwe: ["CWE-601: URL Redirection to Untrusted Site ('Open Redirect')"]
+      owasp: ["A01:2021 - Broken Access Control"]
+      confidence: MEDIUM
+      triage: >-
+        True positive when the number or the name comes from the request or a form. False
+        positive when it is a constant or configuration the visitor cannot change (a port is
+        not written this way: after `//` the value is the host). The taint rule
+        drupal-open-redirect-from-request treats an integer cast and the typed getters
+        (getInt(), getDigits(), getAlnum(), ...) as clean, because in the path or the query a
+        number cannot name a host; this rule covers the one position where it can. A value in a
+        number is followed through variables in the same function (taint), and the URL is
+        reported where it is built, whatever it is used for; an interpolated string
+        ("//{$id}") is not seen.
+      references:
+        - https://www.drupal.org/node/2023537
+    pattern-sources:
+      - pattern: (int) $X
+      - pattern: intval(...)
+      - pattern: $BAG->getInt(...)
+      - pattern: $BAG->getDigits(...)
+      - pattern: $BAG->getAlnum(...)
+      - pattern: $BAG->getAlpha(...)
+      - pattern: $BAG->filter(...)
+    pattern-sinks:
+      # Anywhere, not only in the function that builds the redirect: a URL can be built in a
+      # helper, a closure or a property and redirected to elsewhere, and a host chosen by input
+      # is just as wrong in a request URL (SSRF).
+      - patterns:
+          - pattern-either:
+              - pattern: '"=~/(\/\/|:\/\/|@)$/" . $NUM'
+              - pattern: sprintf("=~/(\/\/|:\/\/|@)%/", $NUM, ...)
+          - focus-metavariable: $NUM
 
   - id: drupal-tls-verification-disabled
     languages: [php]

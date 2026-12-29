@@ -37,7 +37,15 @@ case "$ENGINE" in
       run() { docker run --rm -v "$PWD:/src" -w /src "$IMAGE" "$@"; }
     fi
     run python3 scripts/check-taint-sources.py
-    run semgrep --test --metrics=off rules/
+    # A rule file that does not load is reported, but the run can still exit 0: fail it.
+    OUT="$(mktemp)"
+    run semgrep --test --metrics=off rules/ 2>&1 | tee "$OUT"
+    status="${PIPESTATUS[0]}"
+    if grep -qE 'produced errors|invalid configuration file' "$OUT"; then
+      rm -f "$OUT"; echo "a rule file did not load (see above)" >&2; exit 1
+    fi
+    rm -f "$OUT"
+    [ "$status" = 0 ] || exit "$status"
     run sh -c "$TWIG_CHECK" sh semgrep scan --metrics=off
     ;;
   opengrep)
@@ -45,7 +53,16 @@ case "$ENGINE" in
     BIN="${OPENGREP_BIN:-$(command -v opengrep || true)}"; [ -x "${BIN:-}" ] || BIN=.bin/opengrep
     [ -x "$BIN" ] || { echo "opengrep binary not found (scripts/install-opengrep.sh .bin)" >&2; exit 2; }
     python3 scripts/check-taint-sources.py
-    "$BIN" test rules/
+    # Opengrep skips a rule file it cannot load with a warning and still exits 0, so the tests
+    # of every other file pass; a rule file that does not load must fail the run.
+    OUT="$(mktemp)"
+    "$BIN" test rules/ 2>&1 | tee "$OUT"
+    status="${PIPESTATUS[0]}"
+    if grep -qE 'could not load rules/|produced errors' "$OUT"; then
+      rm -f "$OUT"; echo "a rule file did not load (see above)" >&2; exit 1
+    fi
+    rm -f "$OUT"
+    [ "$status" = 0 ] || exit "$status"
     sh -c "$TWIG_CHECK" sh "$BIN" scan
     ;;
   *) echo "--engine must be semgrep or opengrep" >&2; exit 2 ;;
