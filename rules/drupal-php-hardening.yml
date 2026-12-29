@@ -213,7 +213,10 @@ rules:
       triage: >-
         True positive when the number or the name comes from the request or a form. False
         positive when it is a constant or configuration the visitor cannot change (a port is
-        not written this way: after `//` the value is the host). The taint rule
+        not written this way: after `//` the value is the host). Any text without a `/`, `?` or `#`
+        between `//` and an `@` before the value counts as a user part, so an `@` that does not belong to that URL (an
+        e-mail address in a sentence after it, a later member of a JSON string) is a false
+        positive even when the number comes from the request. The taint rule
         drupal-open-redirect-from-request treats an integer cast and the typed getters
         (getInt(), getDigits(), getAlnum(), ...) as clean, because in the path or the query a
         number cannot name a host; this rule covers the one position where it can. A value in a
@@ -267,7 +270,7 @@ rules:
           # text between `//` and an `@` before the value is not limited this way: a user part
           # with a space, a second `@` or a quote (`'ftp://john@example.com@' . $ip`) still
           # leaves the value in the host for a lenient URL parser, so it stays reported, and so
-          # does an e-mail address after a URL in a sentence (a false positive). In a concatenation the engines also bind $NUM to the rest
+          # does an e-mail address after a URL in a sentence or a later `@` in a JSON string (false positives). In a concatenation the engines also bind $NUM to the rest
           # of the expression (`$uid . '@' . $host`), which is reported when any value in it is
           # a source.
           # A format that ends in the user name and its `@`, followed by a literal host:
