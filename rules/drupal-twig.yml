@@ -85,7 +85,9 @@ rules:
         True positive when the value can hold text a user or an editor typed (a field, a
         label, a request value), or a translation a translator can edit. False positive when
         the variable only ever holds a fixed string from code (it should still be translated
-        where it is defined, where it can be extracted). A literal followed by more filters
+        where it is defined, where it can be extracted). A double-quoted string that
+        interpolates (`"Hi #{name}"|t`) is an expression and is reported, unless the
+        interpolation itself holds a double quote. A literal followed by more filters
         (`'Hello'|t|upper`) and `{% trans %}` blocks are not reported; a literal in parentheses
         or after another filter (`('Hello')|t`, `'Hello'|upper|t`) is.
       references:
@@ -94,8 +96,11 @@ rules:
       include:
         - "*.twig"
     # A `|t` or `|trans` filter (not `||`, `|title`, `|trans_x`) whose operand does not end in a
-    # quote right before the `|`: a variable, an attribute, a call or a parenthesised expression.
-    pattern-regex: '[^''"\s|]\s*\|\s*(?:t|trans)\b(?![\w-])'
+    # quote right before the `|` (a variable, an attribute, a call or a parenthesised expression),
+    # or is a double-quoted string with `#{...}` interpolation (single quotes do not interpolate).
+    pattern-either:
+      - pattern-regex: '[^''"\s|]\s*\|\s*(?:t|trans)\b(?![\w-])'
+      - pattern-regex: '"[^"\n]*#\{[^"\n]*"\s*\|\s*(?:t|trans)\b(?![\w-])'
 
   - id: drupal-twig-debug-output
     languages: [generic]
@@ -131,5 +136,5 @@ rules:
       # not a method (`.dump(`), a longer name, or the word in the page's text. Not on a line
       # that starts with `*` (the body of a doc comment, where core documents `dump()`) or after
       # a `{#` on the same line.
-      - pattern-regex: '(?m)^(?![ \t]*\*)(?:(?!\{#)[^\n])*?\{[{%][^}\n]*?(?<![\w.$])(?:dump|kint|drupal_dump|dd|devel_dump|devel_message|devel_breakpoint|dpm|dsm)\s*\('
+      - pattern-regex: '(?m)^(?![ \t]*\*)(?:(?!\{#)[^\n])*?\{[{%](?:(?!\}\}|%\})[^\n])*?(?<![\w.$])(?:dump|kint|drupal_dump|dd|devel_dump|devel_message|devel_breakpoint|dpm|dsm)\s*\('
       - pattern-regex: '(?m)^(?![ \t]*\*)(?:(?!\{#)[^\n])*?\{%[-~]?\s*dump\b'

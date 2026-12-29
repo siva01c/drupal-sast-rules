@@ -240,12 +240,12 @@ rules:
       # `@` names a host only as the end of the userinfo after `//` (`https://user@`); a bare
       # `'@' . $timestamp` is the Unix-timestamp form of DateTime and date_create(), and is
       # not a URL. sprintf() is reported only when the host placeholder is the first
-      # conversion of the format (no `%` before it, and not a positional `%2$s`), so that the
-      # first value argument is the one placed in the host.
+      # conversion of the format (nothing but a literal `%%` before it, and not a positional
+      # `%2$s`), so that the first value argument is the one placed in the host.
       - patterns:
           - pattern-either:
               - pattern: '"=~/\/\/([^\/?#]*@)?$/" . $NUM'
-              - pattern: sprintf("=~/^[^%]*\/\/([^\/?#%]*@)?%(1\$|(?![0-9]+\$))/", $NUM, ...)
+              - pattern: sprintf("=~/^(?:[^%]|%%)*\/\/((?:[^\/?#%]|%%)*@)?%(?!%)(1\$|(?![0-9]+\$))/", $NUM, ...)
           - focus-metavariable: $NUM
 
   - id: drupal-tls-verification-disabled
@@ -518,7 +518,7 @@ rules:
       site: `svg`, `html`, `htm`, `xhtml`, `xht` and `shtml` are active content that browsers
       run as a page of the site's own origin (stored XSS), and `php` and its variants, `phar`,
       `pl`, `py`, `cgi`, `asp`, `jsp` and `htaccess` can run on the server under some web
-      server configurations. Drop the extension; for SVG or HTML that users must upload,
+      server configurations, and `js` is script that a page of the site can load. Drop the extension; for SVG or HTML that users must upload,
       serve it as a download (`Content-Disposition: attachment`) or from another domain, or
       sanitize it on upload.
     metadata:
@@ -634,10 +634,14 @@ rules:
         the renderer's required cache context `user.permissions`, but not where the result is
         cached outside the render cache; prefer `allowedIfHasPermission()` anyway. False
         positive when the result is used once and never cached (a check inside a submit
-        handler) or the context is added elsewhere. A condition on the user ID is not satisfied
-        by `cachePerPermissions()`; any other cache context call, `setCacheMaxAge()` or an
-        `addCacheableDependency()` of the account (`$account`, `$this->currentUser`, ...) on the
-        same chain hides the finding, and so does such a call later in the function on the variable the result was assigned to.
+        handler) or the context is added elsewhere. `cachePerUser()`, `addCacheContexts()` with
+        `user`, `setCacheMaxAge()`, `mergeCacheMaxAge()` or an `addCacheableDependency()` of the
+        account (`$account`, `$this->currentUser`, ...) on the same chain hides the finding, and
+        so does such a call later in the function on the variable the result was assigned to
+        (as a statement or returned). A condition on a permission, a role or the login state is
+        also satisfied by `cachePerPermissions()` or any `addCacheContexts()`; a condition on the
+        user ID is not. On the variable, a chain of calls is recognised only when it
+        is returned and is `cachePerUser()` or `cachePerPermissions()` with one other call.
       references:
         - https://www.drupal.org/docs/drupal-apis/cache-api/cache-contexts
         - https://www.drupal.org/docs/drupal-apis/access-api/access-results
@@ -679,6 +683,9 @@ rules:
                   $V = <... $AR::$FN($COND, ...) ...>;
                   ...
                   $V->addCacheContexts(...);
+              - pattern-not-inside: "$V = <... $AR::$FN($COND, ...) ...>; ... return $V->addCacheContexts(...);"
+              - pattern-not-inside: "$V = <... $AR::$FN($COND, ...) ...>; ... return $V->cachePerPermissions()->$M(...);"
+              - pattern-not-inside: "$V = <... $AR::$FN($COND, ...) ...>; ... return $V->$M(...)->cachePerPermissions();"
       # Exempt in both cases: a per-user context, no caching, or the account as a dependency
       # (an account that is not a cacheable object makes the result uncacheable), on the chain
       # or on the variable that holds the result.
@@ -692,6 +699,31 @@ rules:
       - pattern-not-inside: $R->addCacheableDependency($this->account)
       - pattern-not-inside: $R->addCacheableDependency($this->currentUser)
       - pattern-not-inside: $R->addCacheableDependency(\Drupal::currentUser())
+      - pattern-not-inside: $R->addCacheableDependency($this->current_user)
+      - pattern-not-inside: $R->addCacheableDependency($this->currentUser())
+      # The same on the variable: as a statement or returned.
+      - pattern-not-inside: "$V = <... $AR::$FN($COND, ...) ...>; ... $V->mergeCacheMaxAge(...);"
+      - pattern-not-inside: "$V = <... $AR::$FN($COND, ...) ...>; ... return $V->mergeCacheMaxAge(...);"
+      - pattern-not-inside: "$V = <... $AR::$FN($COND, ...) ...>; ... return $V->setCacheMaxAge(...);"
+      - pattern-not-inside: "$V = <... $AR::$FN($COND, ...) ...>; ... return $V->addCacheContexts([..., 'user', ...]);"
+      - pattern-not-inside: "$V = <... $AR::$FN($COND, ...) ...>; ... return $V->cachePerUser()->$M(...);"
+      - pattern-not-inside: "$V = <... $AR::$FN($COND, ...) ...>; ... return $V->$M(...)->cachePerUser();"
+      - pattern-not-inside: "$V = <... $AR::$FN($COND, ...) ...>; ... $V->addCacheableDependency($account);"
+      - pattern-not-inside: "$V = <... $AR::$FN($COND, ...) ...>; ... return $V->addCacheableDependency($account);"
+      - pattern-not-inside: "$V = <... $AR::$FN($COND, ...) ...>; ... $V->addCacheableDependency($current_user);"
+      - pattern-not-inside: "$V = <... $AR::$FN($COND, ...) ...>; ... return $V->addCacheableDependency($current_user);"
+      - pattern-not-inside: "$V = <... $AR::$FN($COND, ...) ...>; ... $V->addCacheableDependency($currentUser);"
+      - pattern-not-inside: "$V = <... $AR::$FN($COND, ...) ...>; ... return $V->addCacheableDependency($currentUser);"
+      - pattern-not-inside: "$V = <... $AR::$FN($COND, ...) ...>; ... $V->addCacheableDependency($this->account);"
+      - pattern-not-inside: "$V = <... $AR::$FN($COND, ...) ...>; ... return $V->addCacheableDependency($this->account);"
+      - pattern-not-inside: "$V = <... $AR::$FN($COND, ...) ...>; ... $V->addCacheableDependency($this->currentUser);"
+      - pattern-not-inside: "$V = <... $AR::$FN($COND, ...) ...>; ... return $V->addCacheableDependency($this->currentUser);"
+      - pattern-not-inside: "$V = <... $AR::$FN($COND, ...) ...>; ... $V->addCacheableDependency($this->current_user);"
+      - pattern-not-inside: "$V = <... $AR::$FN($COND, ...) ...>; ... return $V->addCacheableDependency($this->current_user);"
+      - pattern-not-inside: "$V = <... $AR::$FN($COND, ...) ...>; ... $V->addCacheableDependency($this->currentUser());"
+      - pattern-not-inside: "$V = <... $AR::$FN($COND, ...) ...>; ... return $V->addCacheableDependency($this->currentUser());"
+      - pattern-not-inside: "$V = <... $AR::$FN($COND, ...) ...>; ... $V->addCacheableDependency(\\Drupal::currentUser());"
+      - pattern-not-inside: "$V = <... $AR::$FN($COND, ...) ...>; ... return $V->addCacheableDependency(\\Drupal::currentUser());"
       - pattern-not-inside: |
           $V = <... $AR::$FN($COND, ...) ...>;
           ...

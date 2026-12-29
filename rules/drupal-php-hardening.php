@@ -600,8 +600,11 @@ class RedirectNumericHostFixture {
     $d = sprintf('%d items, see https://%s/', (int) $request->query->get('n'), $host);
     // ok: drupal-open-redirect-numeric-host
     $e = sprintf('https://%2$s/node/%1$d', (int) $request->query->get('id'), $host);
-    // ok: drupal-open-redirect-numeric-host
+    // A literal %% consumes no argument.
+    // ruleid: drupal-open-redirect-numeric-host
     $f = sprintf('100%% of https://%s', (int) $request->query->get('n'));
+    // ok: drupal-open-redirect-numeric-host
+    $i = sprintf('https://%%20.example.com/%d', (int) $request->query->get('n'));
     // ok: drupal-open-redirect-numeric-host
     $g = sprintf('@%d', (int) $request->query->get('ts'));
     // ok: drupal-open-redirect-numeric-host
@@ -741,6 +744,51 @@ class AccessResultCacheFixture {
     $result = AccessResult::allowedIf($account->hasPermission('view example'));
     $result->cachePerPermissions();
     return $result;
+  }
+
+  public function returnedContext(AccountInterface $account) {
+    // ok: drupal-access-result-missing-user-cache-context
+    $result = AccessResult::allowedIf($account->id() == 1);
+    return $result->addCacheContexts(['user']);
+  }
+
+  public function returnedMaxAge(AccountInterface $account) {
+    // ok: drupal-access-result-missing-user-cache-context
+    $result = AccessResult::allowedIf($account->id() == 1);
+    return $result->setCacheMaxAge(0);
+  }
+
+  public function returnedChain(AccountInterface $account, NodeInterface $node) {
+    // ok: drupal-access-result-missing-user-cache-context
+    $result = AccessResult::allowedIf($account->id() == 1);
+    return $result->cachePerUser()->addCacheableDependency($node);
+  }
+
+  public function accountDependency(AccountInterface $account) {
+    // ok: drupal-access-result-missing-user-cache-context
+    $result = AccessResult::allowedIf($account->id() == 1);
+    $result->addCacheableDependency($account);
+    return $result;
+  }
+
+  public function mergedMaxAge(AccountInterface $account) {
+    // ok: drupal-access-result-missing-user-cache-context
+    $result = AccessResult::allowedIf($account->id() == 1);
+    $result->mergeCacheMaxAge(0);
+    return $result;
+  }
+
+  public function otherAccountSpellings(NodeInterface $node) {
+    // ok: drupal-access-result-missing-user-cache-context
+    $a = AccessResult::allowedIf($node->getOwnerId() == $this->current_user->id())->addCacheableDependency($this->current_user);
+    // ok: drupal-access-result-missing-user-cache-context
+    $b = AccessResult::allowedIf($node->getOwnerId() == $this->currentUser()->id())->addCacheableDependency($this->currentUser());
+  }
+
+  public function returnedWrongContext(AccountInterface $account) {
+    // ruleid: drupal-access-result-missing-user-cache-context
+    $result = AccessResult::allowedIf($account->id() == 1);
+    return $result->addCacheContexts(['url']);
   }
 
   public function unrelatedVariable(AccountInterface $account, NodeInterface $node) {

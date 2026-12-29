@@ -287,7 +287,8 @@ Things that cost time here:
   `{% verbatim %}` block) is reported too, although it has no effect there. The `t` /
   `trans` rule looks only at the text before the filter: a variable that holds a fixed string
   is reported, and so is a literal in parentheses or after another filter (`('Hi')|t`,
-  `'Hi'|upper|t`). The debug rule sees a call inside `{{ ... }}` or `{% ... %}` on one line,
+  `'Hi'|upper|t`); a double-quoted string that interpolates (`"Hi #{name}"|t`) is reported too,
+  unless the interpolation holds a double quote. The debug rule sees a call inside `{{ ... }}` or `{% ... %}` on one line,
   skipping a line that starts with `*` (a doc comment) or has `{#` before the call; other
   commented-out calls are reported.
 - The taint rules know request input by how it is read (`$request->query->get()`, `getString()`

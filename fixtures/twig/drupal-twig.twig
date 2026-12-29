@@ -53,6 +53,8 @@
   <p>{{ ('Hello ' ~ name)|t }}</p> {# BAD: drupal-twig-translate-variable #}
   {% set heading = title|t %} {# BAD: drupal-twig-translate-variable #}
   <a title="{{ link_title|trans }}">x</a> {# BAD: drupal-twig-translate-variable #}
+  <p>{{ "Hello #{node.label}"|t }}</p> {# BAD: drupal-twig-translate-variable #}
+  <p>{{ '#{not_interpolated}'|t }}</p>
   <p>{{ 'Read more'|t }}</p>
   <p>{{ "Hello @name"|t({'@name': name}) }}</p>
   <p>{{ 'Hello' | trans }}</p>
@@ -72,6 +74,8 @@
   {{ dd(label) }} {# BAD: drupal-twig-debug-output #}
   {{ devel_dump(_context|keys) }} {# BAD: drupal-twig-debug-output #}
   {% do dpm(user) %} {# BAD: drupal-twig-debug-output #}
+  {{ 'x'|t({'@a': b}) ~ dump(content) }} {# BAD: drupal-twig-debug-output #}
+  <p>{{ title }} then dump(x) in the text</p>
   {% dump %} {# BAD: drupal-twig-debug-output #}
   {%- dump node -%} {# BAD: drupal-twig-debug-output #}
   <p>{{ content.dump_info }}</p>
