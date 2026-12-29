@@ -147,6 +147,9 @@ rules:
               metavariable: $FORM_STATE
               regex: '(?s)^.*((\$|_|->|[Ss]ub)[Ff]orm_?[Ss]tate|[a-z0-9]FormState)(\(\))?(\s*->\s*cleanValues\(\))?$'
     pattern-sanitizers:
+      # A number cannot name another host.
+      - pattern: (int) $X
+      - pattern: intval(...)
       # An entity loaded by an id from the input: its fields come from the database, not from
       # the request (a field a user filled in earlier is stored input, which the pattern rules
       # such as #markup with a variable still see).

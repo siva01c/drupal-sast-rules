@@ -51,12 +51,6 @@ EXTRA_SOURCES = {item: ALPHA_ALNUM_RULES for item in ALPHA_ALNUM_SOURCES}
 
 # Shared sanitizer items -> the rules that leave them out on purpose.
 MISSING_SANITIZERS = {item: ALPHA_ALNUM_RULES for item in ALPHA_ALNUM_SANITIZERS}
-# Not intended, kept as found: the open-redirect rule lacks the integer casts that every other
-# rule has, so `'/node/' . (int) $id` as a redirect target is reported (a false positive, as a
-# number cannot name another host). Listed so that the check passes on the current rules; drop
-# this entry when the casts are added there.
-for _item in ("pattern: (int) $X", "pattern: intval(...)"):
-    MISSING_SANITIZERS[_item] = {"drupal-open-redirect-from-request"}
 
 RULE = re.compile(r"^  - id:\s*(\S+)\s*$")
 LIST = re.compile(r"^    (pattern-sources|pattern-sanitizers):\s*$")

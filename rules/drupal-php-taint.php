@@ -791,3 +791,13 @@ class RawRouteParameterFixture {
   }
 
 }
+
+// An integer cast in a redirect target cannot name another host.
+class RedirectCastFixture {
+
+  public function go($request) {
+    // ok: drupal-open-redirect-from-request
+    return new TrustedRedirectResponse('/node/' . (int) $request->query->get('id'));
+  }
+
+}
