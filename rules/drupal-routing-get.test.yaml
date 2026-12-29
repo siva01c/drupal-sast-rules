@@ -1,0 +1,270 @@
+# Test fixture for rules/drupal-routing-get.yml, written as a *.routing.yml file.
+# Run with `semgrep --test rules/`: `ruleid:` marks a route the rule must
+# report, `ok:` a route it must not report.
+
+# No `methods:`: GET is accepted.
+# ruleid: drupal-route-get-state-changing-without-csrf
+fixture.item_delete:
+  path: '/fixture/item/{id}/delete'
+  defaults:
+    _controller: '\Drupal\fixture\Controller\ItemController::delete'
+  requirements:
+    _permission: 'administer fixture'
+
+# The word in the route name only; a double-quoted path.
+# ruleid: drupal-route-get-state-changing-without-csrf
+fixture.item_publish:
+  path: "/fixture/item/{id}/state"
+  defaults:
+    _controller: '\Drupal\fixture\Controller\ItemController::publish'
+  requirements:
+    _permission: 'administer fixture'
+
+# An unquoted path with the word joined by a hyphen; GET only.
+# ruleid: drupal-route-get-state-changing-without-csrf
+fixture.cache:
+  path: /fixture/cache/clear-all
+  defaults:
+    _controller: '\Drupal\fixture\Controller\CacheController::clear'
+  requirements:
+    _permission: 'administer fixture'
+  methods: [GET]
+
+# ruleid: drupal-route-get-state-changing-without-csrf
+fixture.subscription_toggle:
+  path: '/fixture/subscription/{id}'
+  defaults:
+    _controller: '\Drupal\fixture\Controller\SubscriptionController::toggle'
+  requirements:
+    _user_is_logged_in: 'TRUE'
+  methods: [GET, HEAD]
+
+# ruleid: drupal-route-get-state-changing-without-csrf
+fixture.reset_scalar_get:
+  path: '/fixture/counter/reset'
+  defaults:
+    _controller: '\Drupal\fixture\Controller\CounterController::reset'
+  requirements:
+    _permission: 'administer fixture'
+  methods: GET
+
+# With a CSRF token.
+# ok: drupal-route-get-state-changing-without-csrf
+fixture.item_delete_token:
+  path: '/fixture/item/{id}/delete-now'
+  defaults:
+    _controller: '\Drupal\fixture\Controller\ItemController::delete'
+  requirements:
+    _permission: 'administer fixture'
+    _csrf_token: 'TRUE'
+
+# A confirmation form: the form token protects the submit.
+# ok: drupal-route-get-state-changing-without-csrf
+fixture.item_delete_form:
+  path: '/fixture/item/{id}/delete-confirm'
+  defaults:
+    _form: '\Drupal\fixture\Form\ItemDeleteForm'
+  requirements:
+    _permission: 'administer fixture'
+
+# ok: drupal-route-get-state-changing-without-csrf
+entity.fixture.delete_form:
+  path: '/fixture/entity/{fixture}/delete'
+  defaults:
+    _entity_form: 'fixture.delete'
+  requirements:
+    _entity_access: 'fixture.delete'
+
+# POST is drupal-route-state-changing-without-csrf's.
+# ok: drupal-route-get-state-changing-without-csrf
+fixture.item_remove_post:
+  path: '/fixture/item/{id}/remove'
+  defaults:
+    _controller: '\Drupal\fixture\Controller\ItemController::remove'
+  requirements:
+    _permission: 'administer fixture'
+  methods: [GET, POST]
+
+# A state-changing method in the first place of two.
+# ok: drupal-route-get-state-changing-without-csrf
+fixture.item_reset_put:
+  path: '/fixture/item/{id}/reset'
+  defaults:
+    _controller: '\Drupal\fixture\Controller\ItemController::reset'
+  requirements:
+    _permission: 'administer fixture'
+  methods: [PUT, GET]
+
+# A header token is not checked for GET: no protection here.
+# ruleid: drupal-route-get-state-changing-without-csrf
+fixture.item_toggle_header:
+  path: '/fixture/item/{id}/toggle'
+  defaults:
+    _controller: '\Drupal\fixture\Controller\ItemController::toggle'
+  requirements:
+    _permission: 'administer fixture'
+    _csrf_request_header_token: 'TRUE'
+
+# GET next to POST: the header token protects the POST only.
+# ruleid: drupal-route-get-state-changing-without-csrf
+fixture.item_delete_get_post_header:
+  path: '/fixture/item/{id}/delete-either'
+  defaults:
+    _controller: '\Drupal\fixture\Controller\ItemController::delete'
+  requirements:
+    _permission: 'administer fixture'
+    _csrf_request_header_token: 'TRUE'
+  methods: [GET, POST]
+
+# POST only: the header token is checked.
+# ok: drupal-route-get-state-changing-without-csrf
+fixture.item_delete_post_header:
+  path: '/fixture/item/{id}/delete-post'
+  defaults:
+    _controller: '\Drupal\fixture\Controller\ItemController::delete'
+  requirements:
+    _permission: 'administer fixture'
+    _csrf_request_header_token: 'TRUE'
+  methods: [POST]
+
+# Key or token authentication is not CSRF-prone.
+# ok: drupal-route-get-state-changing-without-csrf
+fixture.api_purge:
+  path: '/api/fixture/purge'
+  defaults:
+    _controller: '\Drupal\fixture\Controller\ApiController::purge'
+  requirements:
+    _permission: 'administer fixture'
+  options:
+    _auth: ['key_auth']
+
+# Basic authentication: the browser resends cached credentials on a cross-site link.
+# ruleid: drupal-route-get-state-changing-without-csrf
+fixture.basic_auth_purge:
+  path: '/fixture/item/{id}/purge'
+  defaults:
+    _controller: '\Drupal\fixture\Controller\ItemController::purge'
+  requirements:
+    _permission: 'administer fixture'
+  options:
+    _auth: ['basic_auth']
+
+# Cookie authentication among the providers: the session is accepted.
+# ruleid: drupal-route-get-state-changing-without-csrf
+fixture.cookie_disable:
+  path: '/fixture/item/{id}/disable'
+  defaults:
+    _controller: '\Drupal\fixture\Controller\ItemController::disable'
+  requirements:
+    _permission: 'administer fixture'
+  options:
+    _auth: ['cookie']
+
+# ruleid: drupal-route-get-state-changing-without-csrf
+fixture.mixed_auth_enable:
+  path: '/fixture/item/{id}/enable'
+  defaults:
+    _controller: '\Drupal\fixture\Controller\ItemController::enable'
+  requirements:
+    _permission: 'administer fixture'
+  options:
+    _auth:
+      - key_auth
+      - cookie
+
+# ruleid: drupal-route-get-state-changing-without-csrf
+fixture.mixed_auth_flow_archive:
+  path: '/fixture/item/{id}/archive'
+  defaults:
+    _controller: '\Drupal\fixture\Controller\ItemController::archive'
+  requirements:
+    _permission: 'administer fixture'
+  options:
+    _auth: ['key_auth', 'cookie']
+
+# The word must be a whole part: "resetting" and "deleted" are not "reset" and "delete".
+# ok: drupal-route-get-state-changing-without-csrf
+fixture.resetting_help:
+  path: '/fixture/help/resetting'
+  defaults:
+    _controller: '\Drupal\fixture\Controller\HelpController::page'
+  requirements:
+    _access: 'TRUE'
+
+# ok: drupal-route-get-state-changing-without-csrf
+fixture.deleted_items:
+  path: '/fixture/deleted'
+  defaults:
+    _controller: '\Drupal\fixture\Controller\ItemController::deletedList'
+  requirements:
+    _permission: 'administer fixture'
+
+# The word only in a double-quoted path.
+# ruleid: drupal-route-get-state-changing-without-csrf
+fixture.item_state:
+  path: "/fixture/item/{id}/unpublish"
+  defaults:
+    _controller: '\Drupal\fixture\Controller\ItemController::unpublish'
+  requirements:
+    _permission: 'administer fixture'
+
+# A secret in the path is the token of a one-time link.
+# ok: drupal-route-get-state-changing-without-csrf
+fixture.cancel_confirm:
+  path: '/fixture/account/{uid}/cancel/{timestamp}/{hash}'
+  defaults:
+    _controller: '\Drupal\fixture\Controller\AccountController::confirmCancel'
+  requirements:
+    _access: 'TRUE'
+
+# A parameter that only contains the word is not a secret.
+# ruleid: drupal-route-get-state-changing-without-csrf
+fixture.token_revoke:
+  path: '/fixture/api-token/{token_id}/revoke'
+  defaults:
+    _controller: '\Drupal\fixture\Controller\TokenController::revoke'
+  requirements:
+    _permission: 'administer fixture'
+
+# ruleid: drupal-route-get-state-changing-without-csrf
+fixture.hashtag_remove:
+  path: '/fixture/tags/{hashtag}/remove'
+  defaults:
+    _controller: '\Drupal\fixture\Controller\TagController::remove'
+  requirements:
+    _permission: 'administer fixture'
+
+# ok: drupal-route-get-state-changing-without-csrf
+fixture.cancel_hashed_pass:
+  path: '/fixture/account/{uid}/cancel/confirm/{timestamp}/{hashed_pass}'
+  defaults:
+    _controller: '\Drupal\fixture\Controller\AccountController::confirmCancel'
+  requirements:
+    _permission: 'access content'
+
+# Only for anonymous users: no session to ride on.
+# ok: drupal-route-get-state-changing-without-csrf
+fixture.reset_anonymous:
+  path: '/fixture/password/reset'
+  defaults:
+    _controller: '\Drupal\fixture\Controller\PasswordController::reset'
+  requirements:
+    _user_is_logged_in: 'FALSE'
+
+# The first part of the name is the module, not an action.
+# ok: drupal-route-get-state-changing-without-csrf
+fixture_import.overview:
+  path: '/fixture/imported-items'
+  defaults:
+    _controller: '\Drupal\fixture\Controller\ImportController::overview'
+  requirements:
+    _permission: 'administer fixture'
+
+# A neutral read-only route.
+# ok: drupal-route-get-state-changing-without-csrf
+fixture.item_view:
+  path: '/fixture/item/{id}'
+  defaults:
+    _controller: '\Drupal\fixture\Controller\ItemController::view'
+  requirements:
+    _permission: 'access content'

@@ -4,9 +4,9 @@ Static-analysis rules for Drupal 10, 11 and 12 custom code, for [Opengrep](https
 and Semgrep CE (the rule syntax is the same), with ready-to-copy CI jobs for GitHub Actions and
 GitLab CI.
 
-- **49 rules** for custom PHP, `*.routing.yml`, Twig and JavaScript: unsafe queries and output,
+- **53 rules** for custom PHP, `*.routing.yml`, Twig and JavaScript: unsafe queries and output,
   request input reaching redirects, SQL, file paths, HTTP requests and HTMX scripts, missing CSRF and access
-  checks on routes (in `*.routing.yml` and in `#[Route]` attributes, Drupal 11.4+), upload validators that allow every extension or a dangerous one, access results without the user's cache context, weak randomness for secrets,
+  checks on routes (in `*.routing.yml` and in `#[Route]` attributes, Drupal 11.4+), state-changing routes reached by GET, node listings that include unpublished content, upload validators that allow every extension or a dangerous one, access results without the user's cache context, weak randomness for secrets,
   disabled protections (the form token included), unsafe tags allowed through `Xss::filter()`, information disclosure and debug leftovers, DOM XSS from the
   URL, `drupalSettings` and AJAX responses in behaviors. Catalog with the reason, triage hints
   and source of each rule: [docs/rules.md](docs/rules.md).
@@ -125,7 +125,9 @@ that fails because of non-ASCII text usually needs no entry: see [Limits](#limit
 | `rules/drupal-php-hardening.yml` | PHP | `accessCheck(FALSE)`, `unserialize()` without `allowed_classes`, exception messages in responses and messenger output, `t()` with built strings, disabled TLS verification, a number or a letters-and-digits value as the host of a URL (`'//' . (int) $ip`), `#token` set to FALSE on a form, shell commands and `eval()` with variables, `inline_template` from a variable, `Xss::filter()` / `#allowed_tags` lists with `script`, `style`, `iframe` and other unsafe tags, upload validators that allow every extension or a dangerous one (`svg`, `html`, `php`, ...), `AccessResult::allowedIf()` on the current user without its cache context, weak randomness (`mt_rand()`, `uniqid()`, ...) for tokens and passwords, HTTP requests to variable URLs and access checkers that always allow (audit) |
 | `rules/drupal-php-taint.yml` | PHP, taint | request input, HTMX request headers and submitted form values to `TrustedRedirectResponse`, raw SQL (`having()`, join conditions and update `expression()` included), the operator of `condition()` / `havingCondition()` / `conditionAggregate()` and the function of aggregate entity queries, HTTP request URLs, `#markup` / `#prefix` / `#suffix` / `#children`, the text of `t()`, file paths, the HTMX attributes that run as JavaScript (`Htmx::on()`, `trigger()` filters, `confirm()`); the field of `condition()`, `havingCondition()`, `conditionAggregate()`, `aggregate()`, `isNull()`, `exists()` and their variants, the sort field of `orderBy()`, `sort()`, `sortAggregate()` and the columns of `fields()` / `addField()` (audit) |
 | `rules/drupal-routing.yml` | `*.routing.yml` | route without an access requirement, POST/PUT/PATCH/DELETE without CSRF requirement, `_access: 'TRUE'` on `/admin` paths and on state-changing methods |
+| `rules/drupal-routing-get.yml` | `*.routing.yml` | a controller route that accepts GET (no `methods:`, or GET / HEAD only), has a state-changing word (delete, publish, reset, ...) as a part of its path or name and no `_csrf_token` requirement |
 | `rules/drupal-php-routes.yml` | PHP (route attributes) | the routing checks for routes declared with `#[Route(...)]` (Drupal 11.4+; Drupal's and Symfony's attribute, on methods, form classes and invokable controllers): no access requirement, POST/PUT/PATCH/DELETE without CSRF requirement (also with cookie `_auth`), `_access: 'TRUE'` on `/admin` paths and on state-changing methods |
+| `rules/drupal-php-review.yml` | PHP | node entity queries with `accessCheck(TRUE)` and no condition that keeps published nodes only on that query (node access does not hide unpublished nodes when no module implements `hook_node_grants()`), node table selects with neither the `node_access` tag nor a published status condition (audit), the text of `t()`, `TranslatableMarkup`, `PluralTranslatableMarkup` and `formatPlural()` that is not a string literal (audit) |
 | `rules/drupal-twig.yml` | Twig | the `raw` filter, `{% autoescape false %}`, the `t` / `trans` filter on a variable, `dump()` and other debug functions |
 | `rules/drupal-js.yml` | JavaScript, taint | the URL, `window.name` and postMessage data (ERROR) or `drupalSettings`, a behavior's `settings` and AJAX responses (WARNING) written as HTML (`innerHTML`, jQuery `.html()` / `.append()` / `$('<...>')`, `Drupal.announce()`, `Drupal.Message#add()`); `eval()`, `new Function()` and string timers; `Drupal.t()` with text that is not a quoted string |
 
@@ -222,7 +224,7 @@ measure your own project before scheduling it.
 2. Add fixtures next to it: `ruleid:` before every line that must be reported, `ok:` before
    those that must not. PHP fixtures live in `rules/<file>.php` (both engines also pick up
    `rules/<file>.<name>.php`), JavaScript fixtures in `rules/drupal-js.js`, routing fixtures in
-   `rules/drupal-routing.test.yaml` (route attributes: `rules/drupal-php-routes.php`). Twig cannot use annotations; lines of
+   `rules/drupal-routing.test.yaml` (a routing rule file `rules/<name>.yml` has its fixture in `rules/<name>.test.yaml`; route attributes: `rules/drupal-php-routes.php`). Twig cannot use annotations; lines of
    `fixtures/twig/*.twig` that end with `{# BAD: <rule-id> #}` (ids separated by `, ` for
    several rules) must be reported by those rules, other lines by none (checked by
    `scripts/check-twig-fixture.py`).
@@ -391,8 +393,23 @@ Things that cost time here:
   promoted constructor parameter, PHP 8.5 `clone($object, [...])` and the `(void)` cast, and
   `readonly` before the visibility (`readonly protected`, used in Drupal 12 core). Opengrep
   2.2.0 parses all of them.
-- The CSRF rule looks at routes that list `methods:`. A route without that key accepts every
-  method and is not reported; neither is a state change behind a GET link.
+- `drupal-route-state-changing-without-csrf` looks at routes that list POST, PUT, PATCH or
+  DELETE in `methods:`. A route without `methods:` (every method) or with GET / HEAD only is
+  reported by `drupal-route-get-state-changing-without-csrf` only when a state-changing word
+  (delete, publish, reset, ...) is a whole part of its path, or of its name after the module: a
+  controller that changes state behind a neutral name is not found. Routes with a secret path
+  parameter (`{hash}`, `{hashed_pass}`, `{token}`, `{signature}`), routes only for anonymous
+  users and routes whose `_auth` lists neither `cookie` nor `basic_auth` are not reported.
+  `_csrf_request_header_token` does not exempt a GET route, as Drupal does not check it for GET
+  and HEAD; a route that lists GET next to POST and requires only that token is reported too.
+- The node listing rules (`drupal-php-review.yml`) look for the published condition (`status`
+  1, '1', TRUE or a `PUBLISHED` constant, `moderation_state` 'published') or the `node_access`
+  tag on the query itself: in the chain that starts with it or on the variable it is assigned
+  to. A condition added in a helper method, or through a condition group built on its own
+  variable, is not seen (a false positive). The comparison operator is not read, and a
+  condition on a variable assigned before the node query in the same function also counts (a
+  missed finding). The node storage is recognised by `getStorage('node')` or a name containing
+  `nodeStorage` / `node_storage`.
 - The gate trusts two things in the scanned project. `.semgrepignore` decides which files are
   scanned, and a pull request can extend it. A `nosemgrep` comment silences one line unless the
   scan runs with `--disable-nosem` (the CI examples do). Put `.semgrepignore`, the CI file and a
