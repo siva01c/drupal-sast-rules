@@ -46,4 +46,45 @@
   {% autoescape 'html' %}{% endautoescape %}
   {% autoescape 'js' %}{% endautoescape %}
   <p>{{ autoescape_false_label }}</p>
+  <h2>{{ label|t }}</h2> {# BAD: drupal-twig-translate-variable #}
+  <h2>{{ item.title | trans }}</h2> {# BAD: drupal-twig-translate-variable #}
+  <p>{{ message|t({'@name': name}) }}</p> {# BAD: drupal-twig-translate-variable #}
+  <p>{{ label|default('Untitled')|t }}</p> {# BAD: drupal-twig-translate-variable #}
+  <p>{{ ('Hello ' ~ name)|t }}</p> {# BAD: drupal-twig-translate-variable #}
+  {% set heading = title|t %} {# BAD: drupal-twig-translate-variable #}
+  <a title="{{ link_title|trans }}">x</a> {# BAD: drupal-twig-translate-variable #}
+  <p>{{ "Hello #{node.label}"|t }}</p> {# BAD: drupal-twig-translate-variable #}
+  <p>{{ '#{not_interpolated}'|t }}</p>
+  <p>{{ 'Read more'|t }}</p>
+  <p>{{ "Hello @name"|t({'@name': name}) }}</p>
+  <p>{{ 'Hello' | trans }}</p>
+  <p>{{ 'Hello'|t|upper }}</p>
+  <p>{{ label|title }}</p>
+  <p>{{ label|trim }}</p>
+  <p>{{ items|length }}</p>
+  <p>{{ flag||trans }}</p>
+  {% trans %}Hello {{ name }}, see {{ count|placeholder }}.{% endtrans %}
+  {% trans %}
+    Submitted by {{ author }} on {{ date }}
+  {% endtrans %}
+  {{ dump(content) }} {# BAD: drupal-twig-debug-output #}
+  {{ dump() }} {# BAD: drupal-twig-debug-output #}
+  {{- kint(node) -}} {# BAD: drupal-twig-debug-output #}
+  {{ drupal_dump(content.field_image) }} {# BAD: drupal-twig-debug-output #}
+  {{ dd(label) }} {# BAD: drupal-twig-debug-output #}
+  {{ devel_dump(_context|keys) }} {# BAD: drupal-twig-debug-output #}
+  {% do dpm(user) %} {# BAD: drupal-twig-debug-output #}
+  {{ 'x'|t({'@a': b}) ~ dump(content) }} {# BAD: drupal-twig-debug-output #}
+  <p>{{ title }} then dump(x) in the text</p>
+  {% dump %} {# BAD: drupal-twig-debug-output #}
+  {%- dump node -%} {# BAD: drupal-twig-debug-output #}
+  <p>{{ content.dump_info }}</p>
+  <p>{{ helper.dump(x) }}</p>
+  <p>{{ add(1) }}</p>
+  <p>Download the database dump (gzip) here.</p>
+  <p>{{ dumpster }}</p>
+  {# {{ dump(content) }} is the way to list the variables. #}
+  {#
+   * Use {{ dump(info_split) }} to see the keys.
+  #}
 </div>

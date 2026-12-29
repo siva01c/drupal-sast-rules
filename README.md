@@ -4,10 +4,10 @@ Static-analysis rules for Drupal 10, 11 and 12 custom code, for [Opengrep](https
 and Semgrep CE (the rule syntax is the same), with ready-to-copy CI jobs for GitHub Actions and
 GitLab CI.
 
-- **44 rules** for custom PHP, `*.routing.yml`, Twig and JavaScript: unsafe queries and output,
+- **49 rules** for custom PHP, `*.routing.yml`, Twig and JavaScript: unsafe queries and output,
   request input reaching redirects, SQL, file paths, HTTP requests and HTMX scripts, missing CSRF and access
-  checks on routes (in `*.routing.yml` and in `#[Route]` attributes, Drupal 11.4+), upload validators that allow every extension, weak randomness for secrets,
-  disabled protections (the form token included) and information disclosure, DOM XSS from the
+  checks on routes (in `*.routing.yml` and in `#[Route]` attributes, Drupal 11.4+), upload validators that allow every extension or a dangerous one, access results without the user's cache context, weak randomness for secrets,
+  disabled protections (the form token included), unsafe tags allowed through `Xss::filter()`, information disclosure and debug leftovers, DOM XSS from the
   URL, `drupalSettings` and AJAX responses in behaviors. Catalog with the reason, triage hints
   and source of each rule: [docs/rules.md](docs/rules.md).
 - **Tested.** Every rule has fixtures with lines it must report (`ruleid:`) and lines it must
@@ -122,11 +122,11 @@ that fails because of non-ASCII text usually needs no entry: see [Limits](#limit
 | File | Language | Rules |
 | --- | --- | --- |
 | `rules/drupal-php.yml` | PHP | SQL built by concatenation, `#markup` and `Markup::create()` with variables, superglobals (`$_SERVER` included), static `\Drupal::` calls in DI classes, debug output |
-| `rules/drupal-php-hardening.yml` | PHP | `accessCheck(FALSE)`, `unserialize()` without `allowed_classes`, exception messages in responses and messenger output, `t()` with built strings, disabled TLS verification, a number or a letters-and-digits value as the host of a URL (`'//' . (int) $ip`), `#token` set to FALSE on a form, shell commands and `eval()` with variables, `inline_template` from a variable, upload validators that allow every extension, weak randomness (`mt_rand()`, `uniqid()`, ...) for tokens and passwords, HTTP requests to variable URLs and access checkers that always allow (audit) |
+| `rules/drupal-php-hardening.yml` | PHP | `accessCheck(FALSE)`, `unserialize()` without `allowed_classes`, exception messages in responses and messenger output, `t()` with built strings, disabled TLS verification, a number or a letters-and-digits value as the host of a URL (`'//' . (int) $ip`), `#token` set to FALSE on a form, shell commands and `eval()` with variables, `inline_template` from a variable, `Xss::filter()` / `#allowed_tags` lists with `script`, `style`, `iframe` and other unsafe tags, upload validators that allow every extension or a dangerous one (`svg`, `html`, `php`, ...), `AccessResult::allowedIf()` on the current user without its cache context, weak randomness (`mt_rand()`, `uniqid()`, ...) for tokens and passwords, HTTP requests to variable URLs and access checkers that always allow (audit) |
 | `rules/drupal-php-taint.yml` | PHP, taint | request input, HTMX request headers and submitted form values to `TrustedRedirectResponse`, raw SQL (`having()`, join conditions and update `expression()` included), the operator of `condition()` / `havingCondition()` / `conditionAggregate()` and the function of aggregate entity queries, HTTP request URLs, `#markup` / `#prefix` / `#suffix` / `#children`, the text of `t()`, file paths, the HTMX attributes that run as JavaScript (`Htmx::on()`, `trigger()` filters, `confirm()`); the field of `condition()`, `havingCondition()`, `conditionAggregate()`, `aggregate()`, `isNull()`, `exists()` and their variants, the sort field of `orderBy()`, `sort()`, `sortAggregate()` and the columns of `fields()` / `addField()` (audit) |
 | `rules/drupal-routing.yml` | `*.routing.yml` | route without an access requirement, POST/PUT/PATCH/DELETE without CSRF requirement, `_access: 'TRUE'` on `/admin` paths and on state-changing methods |
 | `rules/drupal-php-routes.yml` | PHP (route attributes) | the routing checks for routes declared with `#[Route(...)]` (Drupal 11.4+; Drupal's and Symfony's attribute, on methods, form classes and invokable controllers): no access requirement, POST/PUT/PATCH/DELETE without CSRF requirement (also with cookie `_auth`), `_access: 'TRUE'` on `/admin` paths and on state-changing methods |
-| `rules/drupal-twig.yml` | Twig | the `raw` filter, `{% autoescape false %}` |
+| `rules/drupal-twig.yml` | Twig | the `raw` filter, `{% autoescape false %}`, the `t` / `trans` filter on a variable, `dump()` and other debug functions |
 | `rules/drupal-js.yml` | JavaScript, taint | the URL, `window.name` and postMessage data (ERROR) or `drupalSettings`, a behavior's `settings` and AJAX responses (WARNING) written as HTML (`innerHTML`, jQuery `.html()` / `.append()` / `$('<...>')`, `Drupal.announce()`, `Drupal.Message#add()`); `eval()`, `new Function()` and string timers; `Drupal.t()` with text that is not a quoted string |
 
 Where the patterns come from: the Drupal change records and documentation for the routing
@@ -284,7 +284,13 @@ Things that cost time here:
 
 - The Twig rules are regular expressions, not a parser: they match the text wherever it stands, so
   a tag or filter inside a Twig comment or written as literal text (in a string or a
-  `{% verbatim %}` block) is reported too, although it switches no escaping off.
+  `{% verbatim %}` block) is reported too, although it has no effect there. The `t` /
+  `trans` rule looks only at the text before the filter: a variable that holds a fixed string
+  is reported, and so is a literal in parentheses or after another filter (`('Hi')|t`,
+  `'Hi'|upper|t`); a double-quoted string that interpolates (`"Hi #{name}"|t`) is reported too,
+  unless the interpolation holds a double quote. The debug rule sees a call inside `{{ ... }}` or `{% ... %}` on one line,
+  skipping a line that starts with `*` (a doc comment) or has `{#` before the call; other
+  commented-out calls are reported.
 - The taint rules know request input by how it is read (`$request->query->get()`, `getString()`
   and `filter()` of the query, body and cookie bags, `$request->get()` (Drupal 10/11),
   `getPayload()` and `toArray()` of a request, the raw route parameters
