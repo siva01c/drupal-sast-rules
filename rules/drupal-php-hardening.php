@@ -558,5 +558,18 @@ class RedirectNumericHostFixture {
     return new TrustedRedirectResponse($url);
   }
 
+  // Built in a closure, returned fully qualified after an early return.
+  public function closureAndEarlyReturn($request, $fallback) {
+    $build = function () use ($request) {
+      // ruleid: drupal-open-redirect-numeric-host
+      return 'https://' . $request->query->getDigits('ip');
+    };
+    if ($fallback) {
+      return new \Drupal\Core\Routing\TrustedRedirectResponse($build());
+    }
+    // ruleid: drupal-open-redirect-numeric-host
+    return new \Drupal\Core\Routing\TrustedRedirectResponse('//' . (int) $request->query->get('ip'));
+  }
+
 }
 
