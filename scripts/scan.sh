@@ -28,6 +28,9 @@
 #                               its findings differ from a per-file scan's (README, Interfile)
 #   --interfile-depth N         with --interfile: call chain depth, -1 for no limit (Opengrep's
 #                               default: 3); INTERFILE_DEPTH applies to --interfile runs only
+#   --timeout SECONDS           per rule and file, whole seconds, 0 for no limit; default 30
+#                               (SCAN_TIMEOUT, then OPENGREP_TIMEOUT / SEMGREP_TIMEOUT). The engines'
+#                               own default of 5 s fails --strict on a busy shared runner
 #   PATH...                     what to scan; default: web/modules/custom web/themes/custom
 #                               (Drupal 10 recommended-project layout; DRUPAL_PATHS overrides)
 #
@@ -54,8 +57,10 @@ KNOWN_PARTIAL=""
 INTERFILE=0
 INTERFILE_DEPTH="${INTERFILE_DEPTH:-}"
 DEPTH_GIVEN=0
+TIMEOUT="${SCAN_TIMEOUT:-}"
+TIMEOUT_FROM=SCAN_TIMEOUT   # what a refusal of the value names
 
-usage() { sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,43p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 die() { echo "scan.sh: $*" >&2; exit 2; }
 
 while [ "$#" -gt 0 ]; do
@@ -70,6 +75,7 @@ while [ "$#" -gt 0 ]; do
     --disable-nosem) NOSEM=1; shift ;;
     --interfile) INTERFILE=1; shift ;;
     --interfile-depth) INTERFILE_DEPTH="${2:?}"; DEPTH_GIVEN=1; shift 2 ;;
+    --timeout) TIMEOUT="${2:?}"; TIMEOUT_FROM=--timeout; shift 2 ;;
     --known-partial) KNOWN_PARTIAL="${2:?}"; [ -r "$KNOWN_PARTIAL" ] || die "cannot read $KNOWN_PARTIAL"; shift 2 ;;
     -h|--help) usage ;;
     --*) die "unknown option $1" ;;
@@ -100,7 +106,15 @@ esac
   && die "--interfile needs --engine opengrep: Semgrep CE has no cross-file (interfile) analysis"
 [ -x "${BIN:-}" ] || die "$ENGINE binary not found (opengrep: scripts/install-opengrep.sh)"
 
-ARGS=(scan --config "$RULES")
+# A timeout fails --strict (the file was not analysed), so the limit is set here, not left to
+# the engine's 5 s: a rule that takes 1 s on a developer's machine can pass 5 s on a shared CI
+# runner under load. The engine's own variable still works when SCAN_TIMEOUT / --timeout is unset.
+if [ -z "$TIMEOUT" ]; then
+  if [ "$ENGINE" = opengrep ]; then TIMEOUT_FROM=OPENGREP_TIMEOUT; else TIMEOUT_FROM=SEMGREP_TIMEOUT; fi
+  TIMEOUT="${!TIMEOUT_FROM:-30}"
+fi
+[[ "$TIMEOUT" =~ ^[0-9]+$ ]] || die "$TIMEOUT_FROM must be a whole number of seconds (0 for no limit)"
+ARGS=(scan --config "$RULES" --timeout "$TIMEOUT")
 [ "$ENGINE" = semgrep ] && ARGS+=(--metrics=off --disable-version-check)
 [ "$NOSEM" = 1 ] && ARGS+=(--disable-nosem)
 # Interfile needs the flag and `options.taint_interfile: true` in a rule (the taint rules have it).
@@ -512,7 +526,7 @@ PY
 fi
 [ "$FORMAT" = json ] && cp "$JSON" "$OUTPUT"
 
-python3 -I - "$JSON" "$FAIL_ON" "$STRICT" "$KNOWN_PARTIAL" <<'PY'
+python3 -I - "$JSON" "$FAIL_ON" "$STRICT" "$KNOWN_PARTIAL" "$TIMEOUT" <<'PY'
 import collections, json, re, sys
 data = json.load(open(sys.argv[1]))
 strict = sys.argv[3] == "1"
@@ -551,8 +565,11 @@ for e in interfile_notes:
     if len(text) > 400:   # the engine lists every file left out of the graph: keep the log readable
         text = text[:400] + " ..."
     print(f"note: interfile: {text}", file=sys.stderr)
+def timed_out(e):
+    return "imeout" in kind(e)
+
 # A timeout is never tolerated: the file was not analysed at all.
-tolerated = [e for e in partial if (e.get("path"), kind(e)) in known and "imeout" not in kind(e)]
+tolerated = [e for e in partial if (e.get("path"), kind(e)) in known and not timed_out(e)]
 partial = [e for e in partial if e not in tolerated]
 stale = sorted(known - {(e.get("path"), kind(e)) for e in tolerated})
 scanned = data.get("paths", {}).get("scanned", [])
@@ -573,6 +590,11 @@ if partial:
     for e in partial[:10]:
         where = e.get("path") or " ".join(str(e.get("message", "?")).split())[:300]
         print(f"  {where} :: {kind(e)}", file=sys.stderr)
+    slow = sorted({e.get("path") or "?" for e in partial if timed_out(e)})
+    if slow:   # named here: the list above stops at 10 entries of any kind
+        more = f" and {len(slow) - 3} more" if len(slow) > 3 else ""
+        print(f"  (a rule ran longer than --timeout {sys.argv[5]} s on {', '.join(slow[:3])}{more}; "
+              "a busy machine is slower, raise it with --timeout)", file=sys.stderr)
 if fatal or (strict and partial):
     sys.exit(2)
 # Both spellings of the severity scale; a severity this script does not know blocks like an
