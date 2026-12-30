@@ -660,9 +660,32 @@ class RedirectNumericHostFixture {
     $aa = sprintf("ftp://%d:it's@files.example.com/", (int) $request->query->get('uid'));
     // ok: drupal-open-redirect-numeric-host
     $ab = 'ftp://' . $request->query->getInt('uid') . '@files.example.com/';
-    // An e-mail address after a URL in a sentence: no host.
-    // ok: drupal-open-redirect-numeric-host
+    // Any text between `//` and the `@` before the value counts as a user part: a lenient
+    // parser puts the number in the host. An e-mail address after a URL in a sentence is
+    // reported too (a false positive kept on the safe side).
+    // ruleid: drupal-open-redirect-numeric-host
     $ac = 'See https://example.com or mail user@' . (int) $request->query->get('n');
+    // ruleid: drupal-open-redirect-numeric-host
+    $af = 'ftp://john@example.com@' . (int) $request->query->get('ip');
+    // ruleid: drupal-open-redirect-numeric-host
+    $ag = 'http://user name@' . (int) $request->query->get('ip');
+    // ruleid: drupal-open-redirect-numeric-host
+    $ah = sprintf('ftp://john@example.com@%d/', (int) $request->query->get('ip'));
+    // The same user part before a numeric user name: the host is the fixed one after it.
+    // ok: drupal-open-redirect-numeric-host
+    $ai = 'ftp://john@example.com@' . (int) $request->query->get('uid') . '@files.example.com';
+    // ok: drupal-open-redirect-numeric-host
+    $aj = 'ftp://john@example.com@' . intval($request->query->get('uid')) . '@files.example.com';
+    // ok: drupal-open-redirect-numeric-host
+    $ak = 'ftp://john@example.com@' . $request->query->getInt('uid') . '@files.example.com';
+    // ok: drupal-open-redirect-numeric-host
+    $al = 'ftp://john@example.com@' . $request->query->getDigits('uid') . '@files.example.com';
+    // ok: drupal-open-redirect-numeric-host
+    $am = 'ftp://john@example.com@' . $request->query->getAlnum('uid') . '@files.example.com';
+    // ok: drupal-open-redirect-numeric-host
+    $an = 'ftp://john@example.com@' . $request->query->getAlpha('uid') . '@files.example.com';
+    // ok: drupal-open-redirect-numeric-host
+    $ao = sprintf('ftp://john@example.com@%d@', (int) $request->query->get('uid')) . 'files.example.com';
   }
 
 }

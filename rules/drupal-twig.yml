@@ -90,7 +90,9 @@ rules:
         interpolation itself holds a double quote. A literal followed by more filters
         (`'Hello'|t|upper`) and `{% trans %}` blocks are not reported; a literal in parentheses
         or after another filter (`('Hello')|t`, `'Hello'|upper|t`) is. Text inside a `{# ... #}`
-        comment is not reported.
+        comment is not reported, except when the `{#` comes right after a single or double quote
+        (`class="a"{# x|t #}`): it is read as part of a string, so a finding there is a false
+        positive.
       references:
         - https://www.drupal.org/docs/theming-drupal/twig-in-drupal/filters-modifying-variables-in-twig-templates
     paths:
@@ -101,7 +103,8 @@ rules:
     # or is a double-quoted string with `#{...}` interpolation (single quotes do not interpolate).
     # Not inside a `{# ... #}` comment, which may span lines; `{{#` (a Handlebars block in a
     # `{% verbatim %}` section or a JavaScript template) and a `{#` right after a quote (in a
-    # string) do not open one.
+    # string) do not open one. A real comment right after a quote (`class="a"{# x|t #}`) is
+    # therefore reported: a false positive, kept rather than hiding a real finding.
     patterns:
       - pattern-either:
           - pattern-regex: '[^''"\s|]\s*\|\s*(?:t|trans)\b(?![\w-])'
