@@ -352,10 +352,13 @@ Things that cost time here:
   `event.origin` counts as a check, however weak. `Drupal.t()` with a variable bound to a
   constant string may pass as a literal on engines that propagate constants.
 - A behavior of a few thousand lines in one function takes the JavaScript taint rules about
-  2 s each on one core (Opengrep, a 2,500-line theme file). On a busy machine that can pass
-  the engines' default timeout of 5 s per rule and file, which `--strict` reports as a failure;
-  `OPENGREP_TIMEOUT=10` or `SEMGREP_TIMEOUT=10` (whole seconds) raises it for `scan.sh`, and
-  splitting the file helps its readers too.
+  2 s each on one core (Opengrep, a 2,500-line theme file). A rule that runs out of time
+  leaves the file unanalysed, and `--strict` fails on it. The engines' own limit is 5 s per
+  rule and file, which a shared CI runner under load can pass with a rule that takes under 1 s
+  on a quiet machine, so `scan.sh` passes 30 s. `--timeout N` (whole seconds, `0` for no limit)
+  or `SCAN_TIMEOUT` changes it; `OPENGREP_TIMEOUT` / `SEMGREP_TIMEOUT` still apply when neither
+  is set. The failure message names the limit that was used. Splitting the file helps its
+  readers too.
 - The YAML parser of both engines (seen with Opengrep 2.2.0 and Semgrep 1.182.1) rejects some
   valid files with non-ASCII characters: Czech `ř š ť ů ž ň` in single quotes, `ě` in double
   quotes, a plain (unquoted) value or key that starts with `ř`, `ä` or `é`, others depending on
