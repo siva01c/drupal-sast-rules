@@ -173,7 +173,7 @@ printf '%s' '{"results": [], "errors": [{"type": "Timeout", "level": "warn", "pa
 EOF
 chmod +x "$WORK/timeout-engine"
 expect 2 "a timeout still fails --strict" env ENGINE=opengrep OPENGREP_BIN="$WORK/timeout-engine" bash -c 'cd "$1" && "$2/scripts/scan.sh" --strict --timeout 11 web/modules/custom' _ "$WORK/clean" "$HERE"
-grep -q 'longer than --timeout 11 s on web/modules/custom/demo/src/ok.php'"$WORK/out" && echo "ok   the timeout message names the limit" \
+grep -q 'longer than --timeout 11 s on web/modules/custom/demo/src/ok.php' "$WORK/out" && echo "ok   the timeout message names the limit" \
   || { echo "FAIL the timeout message does not name the limit"; fails=$((fails + 1)); }
 
 # --- scan.sh: custom JavaScript is scanned, built files are not, PHP is not parsed as JavaScript
