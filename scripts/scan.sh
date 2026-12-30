@@ -58,6 +58,7 @@ INTERFILE=0
 INTERFILE_DEPTH="${INTERFILE_DEPTH:-}"
 DEPTH_GIVEN=0
 TIMEOUT="${SCAN_TIMEOUT:-}"
+TIMEOUT_FROM=SCAN_TIMEOUT   # what a refusal of the value names
 
 usage() { sed -n '2,43p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 die() { echo "scan.sh: $*" >&2; exit 2; }
@@ -74,7 +75,7 @@ while [ "$#" -gt 0 ]; do
     --disable-nosem) NOSEM=1; shift ;;
     --interfile) INTERFILE=1; shift ;;
     --interfile-depth) INTERFILE_DEPTH="${2:?}"; DEPTH_GIVEN=1; shift 2 ;;
-    --timeout) TIMEOUT="${2:?}"; shift 2 ;;
+    --timeout) TIMEOUT="${2:?}"; TIMEOUT_FROM=--timeout; shift 2 ;;
     --known-partial) KNOWN_PARTIAL="${2:?}"; [ -r "$KNOWN_PARTIAL" ] || die "cannot read $KNOWN_PARTIAL"; shift 2 ;;
     -h|--help) usage ;;
     --*) die "unknown option $1" ;;
@@ -109,9 +110,10 @@ esac
 # the engine's 5 s: a rule that takes 1 s on a developer's machine can pass 5 s on a shared CI
 # runner under load. The engine's own variable still works when SCAN_TIMEOUT / --timeout is unset.
 if [ -z "$TIMEOUT" ]; then
-  if [ "$ENGINE" = opengrep ]; then TIMEOUT="${OPENGREP_TIMEOUT:-30}"; else TIMEOUT="${SEMGREP_TIMEOUT:-30}"; fi
+  if [ "$ENGINE" = opengrep ]; then TIMEOUT_FROM=OPENGREP_TIMEOUT; else TIMEOUT_FROM=SEMGREP_TIMEOUT; fi
+  TIMEOUT="${!TIMEOUT_FROM:-30}"
 fi
-[[ "$TIMEOUT" =~ ^[0-9]+$ ]] || die "--timeout must be a whole number of seconds (0 for no limit)"
+[[ "$TIMEOUT" =~ ^[0-9]+$ ]] || die "$TIMEOUT_FROM must be a whole number of seconds (0 for no limit)"
 ARGS=(scan --config "$RULES" --timeout "$TIMEOUT")
 [ "$ENGINE" = semgrep ] && ARGS+=(--metrics=off --disable-version-check)
 [ "$NOSEM" = 1 ] && ARGS+=(--disable-nosem)
@@ -563,8 +565,11 @@ for e in interfile_notes:
     if len(text) > 400:   # the engine lists every file left out of the graph: keep the log readable
         text = text[:400] + " ..."
     print(f"note: interfile: {text}", file=sys.stderr)
+def timed_out(e):
+    return "imeout" in kind(e)
+
 # A timeout is never tolerated: the file was not analysed at all.
-tolerated = [e for e in partial if (e.get("path"), kind(e)) in known and "imeout" not in kind(e)]
+tolerated = [e for e in partial if (e.get("path"), kind(e)) in known and not timed_out(e)]
 partial = [e for e in partial if e not in tolerated]
 stale = sorted(known - {(e.get("path"), kind(e)) for e in tolerated})
 scanned = data.get("paths", {}).get("scanned", [])
@@ -585,8 +590,10 @@ if partial:
     for e in partial[:10]:
         where = e.get("path") or " ".join(str(e.get("message", "?")).split())[:300]
         print(f"  {where} :: {kind(e)}", file=sys.stderr)
-    if any("imeout" in kind(e) for e in partial):
-        print(f"  (a rule ran longer than --timeout {sys.argv[5]} s on that file; "
+    slow = sorted({e.get("path") or "?" for e in partial if timed_out(e)})
+    if slow:   # named here: the list above stops at 10 entries of any kind
+        more = f" and {len(slow) - 3} more" if len(slow) > 3 else ""
+        print(f"  (a rule ran longer than --timeout {sys.argv[5]} s on {', '.join(slow[:3])}{more}; "
               "a busy machine is slower, raise it with --timeout)", file=sys.stderr)
 if fatal or (strict and partial):
     sys.exit(2)

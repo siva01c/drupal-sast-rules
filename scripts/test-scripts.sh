@@ -146,7 +146,10 @@ timeout_arg() {  # timeout_arg EXPECTED DESCRIPTION [ENV=VALUE...] -- SCAN ARGS.
   local want="$1" what="$2"; shift 2
   local envs=(); while [ "$1" != -- ]; do envs+=("$1"); shift; done; shift
   rm -f "$WORK/engine-args"
-  (cd "$WORK/clean" && env ${envs[@]+"${envs[@]}"} OPENGREP_BIN="$WORK/record-engine" "$HERE/scripts/scan.sh" "$@") >/dev/null 2>&1 || true
+  # The caller's own timeout and engine variables must not decide a case.
+  (cd "$WORK/clean" && env -u SCAN_TIMEOUT -u OPENGREP_TIMEOUT -u SEMGREP_TIMEOUT ENGINE=opengrep \
+    OPENGREP_BIN="$WORK/record-engine" SEMGREP_BIN="$WORK/record-engine" ${envs[@]+"${envs[@]}"} \
+    "$HERE/scripts/scan.sh" "$@") >/dev/null 2>&1 || true
   if grep -q -- "--timeout $want " "$WORK/engine-args" 2>/dev/null; then echo "ok   $what"
   else echo "FAIL $what: engine called with: $(cat "$WORK/engine-args" 2>/dev/null)"; fails=$((fails + 1)); fi
 }
@@ -155,7 +158,13 @@ timeout_arg 12 "scan.sh --timeout 12 reaches the engine"           -- --timeout 
 timeout_arg 9  "SCAN_TIMEOUT sets it"                              SCAN_TIMEOUT=9 -- web/modules/custom
 timeout_arg 7  "OPENGREP_TIMEOUT still works without --timeout"    OPENGREP_TIMEOUT=7 -- web/modules/custom
 timeout_arg 12 "--timeout wins over OPENGREP_TIMEOUT"              OPENGREP_TIMEOUT=7 -- --timeout 12 web/modules/custom
+timeout_arg 8  "SEMGREP_TIMEOUT works with the Semgrep engine"     SEMGREP_TIMEOUT=8 -- --engine semgrep web/modules/custom
 expect 2 "scan.sh --timeout refuses a value that is not whole seconds" scan "$WORK/clean" --timeout 2.5 web/modules/custom
+grep -q -- '--timeout must be a whole number' "$WORK/out" && echo "ok   the refusal is about the timeout value" \
+  || { echo "FAIL --timeout 2.5 stopped for another reason"; fails=$((fails + 1)); }
+expect 2 "scan.sh refuses OPENGREP_TIMEOUT=30s" env -u SCAN_TIMEOUT ENGINE=opengrep OPENGREP_BIN="$WORK/record-engine" OPENGREP_TIMEOUT=30s bash -c 'cd "$1" && "$2/scripts/scan.sh" web/modules/custom' _ "$WORK/clean" "$HERE"
+grep -q 'OPENGREP_TIMEOUT must be a whole number' "$WORK/out" && echo "ok   the refusal names the variable" \
+  || { echo "FAIL the refusal does not name OPENGREP_TIMEOUT"; fails=$((fails + 1)); }
 # A timeout still fails --strict, and the message names the limit that was used.
 cat > "$WORK/timeout-engine" <<'EOF'
 #!/usr/bin/env bash
@@ -163,8 +172,8 @@ for a in "$@"; do case "$a" in --json-output=*) out="${a#--json-output=}" ;; esa
 printf '%s' '{"results": [], "errors": [{"type": "Timeout", "level": "warn", "path": "web/modules/custom/demo/src/ok.php"}], "paths": {"scanned": ["web/modules/custom/demo/src/ok.php"]}}' > "$out"
 EOF
 chmod +x "$WORK/timeout-engine"
-expect 2 "a timeout still fails --strict" env OPENGREP_BIN="$WORK/timeout-engine" bash -c 'cd "$1" && "$2/scripts/scan.sh" --strict --timeout 11 web/modules/custom' _ "$WORK/clean" "$HERE"
-grep -q 'longer than --timeout 11 s' "$WORK/out" && echo "ok   the timeout message names the limit" \
+expect 2 "a timeout still fails --strict" env ENGINE=opengrep OPENGREP_BIN="$WORK/timeout-engine" bash -c 'cd "$1" && "$2/scripts/scan.sh" --strict --timeout 11 web/modules/custom' _ "$WORK/clean" "$HERE"
+grep -q 'longer than --timeout 11 s on web/modules/custom/demo/src/ok.php'"$WORK/out" && echo "ok   the timeout message names the limit" \
   || { echo "FAIL the timeout message does not name the limit"; fails=$((fails + 1)); }
 
 # --- scan.sh: custom JavaScript is scanned, built files are not, PHP is not parsed as JavaScript
